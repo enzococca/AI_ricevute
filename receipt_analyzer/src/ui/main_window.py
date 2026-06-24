@@ -12,7 +12,8 @@ from watchdog.observers import Observer
 import pandas as pd
 
 from PyQt5.QtWidgets import (QMainWindow, QVBoxLayout, QPushButton, QTableWidget,
-    QTableWidgetItem, QFileDialog, QLabel, QHeaderView, QWidget, QTextEdit)
+    QTableWidgetItem, QFileDialog, QLabel, QHeaderView, QWidget, QTextEdit,
+    QLineEdit, QHBoxLayout)
 from PyQt5.QtCore import pyqtSignal, pyqtSlot
 
 
@@ -160,8 +161,6 @@ class ReceiptProcessor(QMainWindow):
         self.excel_button.setMinimumHeight(40)
         self.excel_button.clicked.connect(self.save_to_excel)
         layout.addWidget(self.excel_button)
-
-        from PyQt5.QtWidgets import QLineEdit, QHBoxLayout
 
         # --- Sezione "Chiedi ai tuoi scontrini" (RAG) ---
         self.rag_question = QLineEdit()
@@ -466,7 +465,7 @@ class ReceiptProcessor(QMainWindow):
     def _get_rag_service(self):
         """Crea il servizio RAG al primo utilizzo, riusando la chiave OpenAI."""
         if self.rag_service is None:
-            api_key = ProcessingWorker().load_or_get_api_key(self)
+            api_key = ProcessingWorker(self).api_key_openai
             self.rag_service = RagReceiptService(
                 api_key=api_key,
                 storage_dir=RAG_STORAGE_DIR,
@@ -485,12 +484,16 @@ class ReceiptProcessor(QMainWindow):
         worker = RagIndexWorker(service, row_data=row_data, image_path=image_path)
         worker.done.connect(self.log_action)
         worker.error.connect(self.log_action)
-        worker.finished.connect(lambda w=worker: self._rag_workers.remove(w))
+        worker.finished.connect(
+            lambda w=worker: w in self._rag_workers and self._rag_workers.remove(w)
+        )
         self._rag_workers.append(worker)
         worker.start()
 
     def ask_receipts(self):
         """Esegue la domanda dell'utente sull'archivio scontrini."""
+        if not self.rag_ask_button.isEnabled():
+            return
         question = self.rag_question.text().strip()
         if not question:
             return
@@ -504,7 +507,9 @@ class ReceiptProcessor(QMainWindow):
         worker = RagQueryWorker(service, question)
         worker.answer.connect(self._on_rag_answer)
         worker.error.connect(self._on_rag_answer)
-        worker.finished.connect(lambda w=worker: self._rag_workers.remove(w))
+        worker.finished.connect(
+            lambda w=worker: w in self._rag_workers and self._rag_workers.remove(w)
+        )
         self._rag_workers.append(worker)
         worker.start()
 
@@ -529,7 +534,9 @@ class ReceiptProcessor(QMainWindow):
         worker.done.connect(self.log_action)
         worker.error.connect(self.log_action)
         worker.finished.connect(lambda: self.rag_backfill_button.setEnabled(True))
-        worker.finished.connect(lambda w=worker: self._rag_workers.remove(w))
+        worker.finished.connect(
+            lambda w=worker: w in self._rag_workers and self._rag_workers.remove(w)
+        )
         self._rag_workers.append(worker)
         worker.start()
 
