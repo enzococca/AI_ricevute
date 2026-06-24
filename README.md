@@ -44,6 +44,19 @@ Conversione automatica di tutti gli importi in EUR.
   - Analisi per categoria
   - Dettagli singole transazioni
 
+### 🤖 Ricerca Conversazionale (RAG)
+- Indicizzazione automatica degli scontrini elaborati (dati + immagini)
+- Domande in linguaggio naturale sull'archivio spese
+  (es. "Quanto ho speso in ristoranti a gennaio?")
+- Pulsante "Indicizza archivio" per indicizzare gli scontrini già presenti
+- Basato su RAG-Anything (multimodale) + OpenAI gpt-4o-mini
+
+**Installazione aggiuntiva:**
+```bash
+pip install 'raganything[all]'
+# MinerU (incluso) per il parsing delle immagini scontrino
+```
+
 ### 🔄 Funzionalità in Sviluppo
 - [ ] Monitoraggio cartella automatico
 - [ ] Rilevamento duplicati
@@ -68,6 +81,7 @@ langchain
 openai
 fpdf2
 pandas
+raganything
 ```
 
 ## Installazione
