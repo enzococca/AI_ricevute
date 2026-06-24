@@ -1,0 +1,10 @@
+api_key.txt
+exchange_api_key.txt
+exchange_api_key_.txt
+temp
+Reports/
+scontrini/
+AI_ricevute.py
+fonts/
+__pycache__/
+*.pyc
