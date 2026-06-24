@@ -125,5 +125,38 @@ class TestRagQuery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "Hai speso 100 EUR")
 
 
+class TestRagBackfill(unittest.IsolatedAsyncioTestCase):
+    async def test_backfill_indicizza_ogni_riga_excel(self):
+        import pandas as pd
+        tmp = tempfile.mkdtemp()
+        excel_path = os.path.join(tmp, "pagamenti.xlsx")
+        scontrini_dir = os.path.join(tmp, "scontrini")
+        os.makedirs(scontrini_dir)
+        pd.DataFrame([
+            {"Data": "2025-01-24", "Importo": 10, "Valuta": "EUR",
+             "Importo (EUR)": 10, "Descrizione": "A - Roma",
+             "Categoria": "Altro", "Sottocategoria": "", "File": "a.jpg"},
+            {"Data": "2025-02-05", "Importo": 20, "Valuta": "EUR",
+             "Importo (EUR)": 20, "Descrizione": "B - Milano",
+             "Categoria": "Altro", "Sottocategoria": "", "File": "b.jpg"},
+        ]).to_excel(excel_path, index=False)
+
+        service = RagReceiptService(api_key="k", storage_dir=tmp)
+        service.index_receipt = AsyncMock()
+
+        n = await service.backfill(excel_path, scontrini_dir)
+
+        self.assertEqual(n, 2)
+        self.assertEqual(service.index_receipt.await_count, 2)
+        # l'image_path passato e' scontrini_dir/<File>
+        first_call = service.index_receipt.await_args_list[0]
+        self.assertEqual(first_call.args[1], os.path.join(scontrini_dir, "a.jpg"))
+
+    async def test_backfill_excel_mancante_ritorna_zero(self):
+        service = RagReceiptService(api_key="k", storage_dir=tempfile.mkdtemp())
+        n = await service.backfill("/percorso/inesistente.xlsx", "/tmp")
+        self.assertEqual(n, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

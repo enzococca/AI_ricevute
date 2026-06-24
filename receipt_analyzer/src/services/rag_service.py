@@ -117,6 +117,28 @@ class RagReceiptService:
             except Exception as e:
                 self._log(f"Indicizzazione immagine fallita per {filename}: {e}")
 
+    # --- Backfill --------------------------------------------------------
+
+    async def backfill(self, excel_path, scontrini_dir):
+        """Reindicizza l'archivio: una riga Excel = uno scontrino. Ritorna il
+        numero di scontrini indicizzati."""
+        if not os.path.exists(excel_path):
+            return 0
+        import pandas as pd
+
+        df = pd.read_excel(excel_path)
+        df.columns = df.columns.str.strip()
+        count = 0
+        for _, row in df.iterrows():
+            row_data = {col: row[col] for col in df.columns}
+            filename = str(row_data.get("File", "")).strip()
+            image_path = (
+                os.path.join(scontrini_dir, filename) if filename else None
+            )
+            await self.index_receipt(row_data, image_path)
+            count += 1
+        return count
+
     # --- Query -----------------------------------------------------------
 
     def has_index(self):
