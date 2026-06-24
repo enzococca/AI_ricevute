@@ -50,3 +50,69 @@ class RagReceiptService:
             self._logger(msg)
         except Exception:
             pass
+
+    # --- Costruzione lazy di RAGAnything ---------------------------------
+
+    async def _ensure_rag(self):
+        """Costruisce RAGAnything una sola volta. Import lazy: la libreria
+        serve solo a runtime reale, non nei test (che iniettano self._rag)."""
+        if self._rag is not None:
+            return self._rag
+
+        from functools import partial
+        from raganything import RAGAnything, RAGAnythingConfig
+        from lightrag.llm.openai import openai_complete_if_cache, openai_embed
+        from lightrag.utils import EmbeddingFunc
+
+        from src.utils.config import RAG_LLM_MODEL, RAG_EMBED_MODEL, RAG_EMBED_DIM
+
+        config = RAGAnythingConfig(
+            working_dir=self.storage_dir,
+            parser="mineru",
+            enable_image_processing=True,
+        )
+        api_key = self.api_key
+        self._rag = RAGAnything(
+            config=config,
+            llm_model_func=lambda prompt, **kwargs: openai_complete_if_cache(
+                RAG_LLM_MODEL, prompt, api_key=api_key, **kwargs
+            ),
+            embedding_func=EmbeddingFunc(
+                embedding_dim=RAG_EMBED_DIM,
+                func=partial(
+                    openai_embed.func, model=RAG_EMBED_MODEL, api_key=api_key
+                ),
+            ),
+        )
+        return self._rag
+
+    # --- Indicizzazione --------------------------------------------------
+
+    async def index_receipt(self, row, image_path=None):
+        """Indicizza uno scontrino: documento strutturato + (se c'e') immagine.
+
+        Usa due doc_id distinti per scontrino cosi' il reindex aggiorna senza
+        che un contributo sovrascriva l'altro. Se il parsing immagine fallisce,
+        resta indicizzato il solo documento strutturato (fallback)."""
+        rag = await self._ensure_rag()
+        filename = row.get("File") or (os.path.basename(image_path) if image_path else "")
+
+        content_list = [
+            {"type": "text", "text": self.build_structured_text(row), "page_idx": 0}
+        ]
+        await rag.insert_content_list(
+            content_list=content_list,
+            file_path=f"{self._stem(filename)}.txt",
+            doc_id=self.doc_id(filename, "struct"),
+        )
+
+        if image_path and os.path.exists(image_path):
+            try:
+                os.makedirs(self.output_dir, exist_ok=True)
+                await rag.process_document_complete(
+                    file_path=image_path,
+                    output_dir=self.output_dir,
+                    doc_id=self.doc_id(filename, "img"),
+                )
+            except Exception as e:
+                self._log(f"Indicizzazione immagine fallita per {filename}: {e}")
