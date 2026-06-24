@@ -25,6 +25,8 @@ from ..services.receipt_analyzer import ReceiptAnalysisChain
 from ..agents.file_agent import FileAgent
 from ..agents.ocr_agent import OCRAgent
 from ..utils.config import *
+from ..services.rag_service import RagReceiptService
+from ..workers.rag_workers import RagIndexWorker, RagQueryWorker
 
 
 class ConsoleWidget(QWidget):
@@ -102,6 +104,8 @@ class ReceiptProcessor(QMainWindow):
 
 
         self.data = []
+        self.rag_service = None          # creato lazy: serve la chiave API
+        self._rag_workers = []           # mantiene i riferimenti (evita GC dei QThread)
         self.current_workers = []
         self.start_watching()
         self.receipt_analysis_chain = ReceiptAnalysisChain(self)
@@ -156,6 +160,35 @@ class ReceiptProcessor(QMainWindow):
         self.excel_button.setMinimumHeight(40)
         self.excel_button.clicked.connect(self.save_to_excel)
         layout.addWidget(self.excel_button)
+
+        from PyQt5.QtWidgets import QLineEdit, QHBoxLayout
+
+        # --- Sezione "Chiedi ai tuoi scontrini" (RAG) ---
+        self.rag_question = QLineEdit()
+        self.rag_question.setPlaceholderText(
+            "Es: quanto ho speso in ristoranti a gennaio?"
+        )
+        self.rag_question.returnPressed.connect(self.ask_receipts)
+
+        self.rag_ask_button = QPushButton("Chiedi")
+        self.rag_ask_button.setMinimumHeight(40)
+        self.rag_ask_button.clicked.connect(self.ask_receipts)
+
+        rag_row = QHBoxLayout()
+        rag_row.addWidget(self.rag_question)
+        rag_row.addWidget(self.rag_ask_button)
+        layout.addLayout(rag_row)
+
+        self.rag_answer = QTextEdit()
+        self.rag_answer.setReadOnly(True)
+        self.rag_answer.setPlaceholderText("La risposta apparira' qui...")
+        self.rag_answer.setMaximumHeight(160)
+        layout.addWidget(self.rag_answer)
+
+        self.rag_backfill_button = QPushButton("Indicizza archivio")
+        self.rag_backfill_button.setMinimumHeight(40)
+        self.rag_backfill_button.clicked.connect(self.backfill_rag_index)
+        layout.addWidget(self.rag_backfill_button)
 
     def analyze_expenses(self):
         """Analisi completa delle spese usando ExpenseAnalysisAgent."""
@@ -341,6 +374,7 @@ class ReceiptProcessor(QMainWindow):
 
             self.log_action(f"Dati processati: {row_data}")
             self.data.append(row_data)
+            self.index_receipt_in_rag(row_data, file_path)
             self.update_table()
             self.save_to_excel()
 
@@ -428,6 +462,76 @@ class ReceiptProcessor(QMainWindow):
             print(f"Errore nel salvataggio Excel: {str(e)}")
             import traceback
             traceback.print_exc()
+
+    def _get_rag_service(self):
+        """Crea il servizio RAG al primo utilizzo, riusando la chiave OpenAI."""
+        if self.rag_service is None:
+            api_key = ProcessingWorker().load_or_get_api_key(self)
+            self.rag_service = RagReceiptService(
+                api_key=api_key,
+                storage_dir=RAG_STORAGE_DIR,
+                output_dir=RAG_OUTPUT_DIR,
+                logger=self.log_action,
+            )
+        return self.rag_service
+
+    def index_receipt_in_rag(self, row_data, image_path):
+        """Indicizza in background lo scontrino appena elaborato."""
+        try:
+            service = self._get_rag_service()
+        except Exception as e:
+            self.log_action(f"RAG non disponibile: {e}")
+            return
+        worker = RagIndexWorker(service, row_data=row_data, image_path=image_path)
+        worker.done.connect(self.log_action)
+        worker.error.connect(self.log_action)
+        worker.finished.connect(lambda w=worker: self._rag_workers.remove(w))
+        self._rag_workers.append(worker)
+        worker.start()
+
+    def ask_receipts(self):
+        """Esegue la domanda dell'utente sull'archivio scontrini."""
+        question = self.rag_question.text().strip()
+        if not question:
+            return
+        try:
+            service = self._get_rag_service()
+        except Exception as e:
+            self.rag_answer.setPlainText(f"RAG non disponibile: {e}")
+            return
+        self.rag_answer.setPlainText("Sto cercando tra i tuoi scontrini...")
+        self.rag_ask_button.setEnabled(False)
+        worker = RagQueryWorker(service, question)
+        worker.answer.connect(self._on_rag_answer)
+        worker.error.connect(self._on_rag_answer)
+        worker.finished.connect(lambda w=worker: self._rag_workers.remove(w))
+        self._rag_workers.append(worker)
+        worker.start()
+
+    def _on_rag_answer(self, text):
+        self.rag_answer.setPlainText(text)
+        self.rag_ask_button.setEnabled(True)
+
+    def backfill_rag_index(self):
+        """Indicizza tutto l'archivio scontrini esistente."""
+        try:
+            service = self._get_rag_service()
+        except Exception as e:
+            self.log_action(f"RAG non disponibile: {e}")
+            return
+        # Stesso percorso usato da save_to_excel: <cwd>/Reports/pagamenti.xlsx
+        excel_path = os.path.join(os.getcwd(), "Reports", EXCEL_FILE)
+        self.log_action("Avvio indicizzazione archivio...")
+        self.rag_backfill_button.setEnabled(False)
+        worker = RagIndexWorker(
+            service, backfill=True, excel_path=excel_path, scontrini_dir=WATCH_DIR
+        )
+        worker.done.connect(self.log_action)
+        worker.error.connect(self.log_action)
+        worker.finished.connect(lambda: self.rag_backfill_button.setEnabled(True))
+        worker.finished.connect(lambda w=worker: self._rag_workers.remove(w))
+        self._rag_workers.append(worker)
+        worker.start()
 
     def export_to_pdf(self):
         """Esporta i dati in PDF con supporto Unicode usando FPDF2."""
