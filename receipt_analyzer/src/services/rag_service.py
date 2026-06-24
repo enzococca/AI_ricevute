@@ -64,7 +64,7 @@ class RagReceiptService:
         from lightrag.llm.openai import openai_complete_if_cache, openai_embed
         from lightrag.utils import EmbeddingFunc
 
-        from src.utils.config import RAG_LLM_MODEL, RAG_EMBED_MODEL, RAG_EMBED_DIM
+        from ..utils.config import RAG_LLM_MODEL, RAG_EMBED_MODEL, RAG_EMBED_DIM
 
         config = RAGAnythingConfig(
             working_dir=self.storage_dir,
