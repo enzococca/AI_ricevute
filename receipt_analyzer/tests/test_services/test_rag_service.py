@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock
 import sys
 import os
+import tempfile
 
 # Aggiunge la root di receipt_analyzer al PYTHONPATH (coerente con gli altri test)
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
@@ -97,6 +98,31 @@ class TestRagIndex(unittest.IsolatedAsyncioTestCase):
             self.fake_rag.insert_content_list.assert_awaited_once()
         finally:
             os.remove(img)
+
+
+class TestRagQuery(unittest.IsolatedAsyncioTestCase):
+    async def test_query_messaggio_se_indice_vuoto(self):
+        empty_dir = tempfile.mkdtemp()
+        service = RagReceiptService(api_key="k", storage_dir=empty_dir)
+        # nessun file .json nello storage -> indice considerato vuoto
+        result = await service.query("quanto ho speso?")
+        self.assertIn("Nessuno scontrino indicizzato", result)
+
+    async def test_query_invoca_aquery_in_modalita_hybrid(self):
+        storage = tempfile.mkdtemp()
+        with open(os.path.join(storage, "kv_store_full_docs.json"), "w") as f:
+            f.write("{}")  # finge un indice popolato
+        service = RagReceiptService(api_key="k", storage_dir=storage)
+        fake = MagicMock()
+        fake.aquery = AsyncMock(return_value="Hai speso 100 EUR")
+        service._rag = fake
+
+        result = await service.query("quanto ho speso?")
+
+        fake.aquery.assert_awaited_once()
+        args, kwargs = fake.aquery.await_args
+        self.assertEqual(kwargs.get("mode", args[1] if len(args) > 1 else None), "hybrid")
+        self.assertEqual(result, "Hai speso 100 EUR")
 
 
 if __name__ == "__main__":

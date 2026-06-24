@@ -116,3 +116,20 @@ class RagReceiptService:
                 )
             except Exception as e:
                 self._log(f"Indicizzazione immagine fallita per {filename}: {e}")
+
+    # --- Query -----------------------------------------------------------
+
+    def has_index(self):
+        """Euristica: l'indice e' popolato se lo storage contiene file .json."""
+        if not os.path.isdir(self.storage_dir):
+            return False
+        return any(f.endswith(".json") for f in os.listdir(self.storage_dir))
+
+    async def query(self, question, mode="hybrid"):
+        if not self.has_index():
+            return (
+                "Nessuno scontrino indicizzato. Elabora qualche scontrino "
+                "oppure usa 'Indicizza archivio'."
+            )
+        rag = await self._ensure_rag()
+        return await rag.aquery(question, mode=mode)
