@@ -17,7 +17,7 @@ export default function Projects() {
 
   useEffect(() => {
     getOpenAIKey().then((k) => {
-      router.replace('/project/demo' as any); // TEMP-SHOT
+      if (!k) router.push({ pathname: '/settings', params: { first: '1' } });
     });
   }, []);
 
