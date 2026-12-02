@@ -32,3 +32,12 @@ test('report: A4 orizzontale, totale, categorie, arabo intatto, HTML escapato', 
   expect(html).toContain('&lt;script&gt;');
   expect(html).not.toContain('500,00');
 });
+
+import { parseDateInput } from '../format';
+
+test.each([
+  ['16/12/2024', '2024-12-16'], ['6/1/2025', '2025-01-06'], ['16-12-24', '2024-12-16'],
+  ['2024-12-16', '2024-12-16'], ['', null], ['31/02/2024', null], ['abc', null],
+])('parseDateInput(%p) = %p', (raw, expected) => {
+  expect(parseDateInput(raw)).toBe(expected);
+});
