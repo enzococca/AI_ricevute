@@ -1,0 +1,34 @@
+import { buildReportHtml } from '../pdfHtml';
+import { formatDateIt, formatNumberIt } from '../format';
+import { makeProject, makeReceipt } from '../../testing/fixtures';
+
+test('formati italiani', () => {
+  expect(formatNumberIt(1234.5, 2)).toBe('1.234,50');
+  expect(formatNumberIt(12.5, 3)).toBe('12,500');
+  expect(formatNumberIt(-3, 2)).toBe('-3,00');
+  expect(formatDateIt('2024-12-16')).toBe('16/12/2024');
+  expect(formatDateIt(null)).toBe('');
+});
+
+test('report: A4 orizzontale, totale, categorie, arabo intatto, HTML escapato', () => {
+  const html = buildReportHtml(
+    makeProject({ name: 'Oman & co' }),
+    [
+      makeReceipt({ id: 'a', amountEur: 40, category: 'Cibo e Ristorazione', merchant: '<script>x</script>' }),
+      makeReceipt({ id: 'b', amountEur: 6.44, category: 'Trasporti', merchant: 'مقهى' }),
+      makeReceipt({ id: 'c', amountEur: null }),
+      makeReceipt({ id: 'd', amountEur: 500, deleted: true }),
+    ],
+    '2026-12-03T10:00:00.000Z',
+  );
+  expect(html).toContain('size: A4 landscape');
+  expect(html).toContain('Totale spese: 46,44 EUR');
+  expect(html).toContain('Scontrini senza importo: 1');
+  expect(html).toContain('Spese per categoria');
+  expect(html).toContain('Cibo e Ristorazione');
+  expect(html).toContain('مقهى');
+  expect(html).toContain('Oman &amp; co');
+  expect(html).not.toContain('<script>x');
+  expect(html).toContain('&lt;script&gt;');
+  expect(html).not.toContain('500,00');
+});
