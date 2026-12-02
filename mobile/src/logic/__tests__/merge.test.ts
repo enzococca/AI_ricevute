@@ -65,3 +65,8 @@ test('scontrino cancellato mai visto in locale: salvato come tombstone ma non co
   expect(r.summary).toEqual({ nuovi: 1, aggiornati: 0, eliminati: 0, invariati: 1 });
   expect(r.upserts.map((x) => x.id)).toEqual(['r1', 'gone']);
 });
+
+test('importare un progetto cancellato localmente lo rende di nuovo visibile', () => {
+  const local = makeProject({ deleted: true, updatedAt: T2 });
+  expect(mergeProjectFile(local, [], file([makeReceipt()], makeProject({ updatedAt: T1 }))).project.deleted).toBe(false);
+});

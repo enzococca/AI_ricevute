@@ -5,7 +5,7 @@ import { testDb } from '../../db/testDb';
 import { AuthError, type Extraction } from '../../logic/extract';
 import { NetworkError, type RateResult } from '../../logic/rates';
 import { makeReceipt } from '../../testing/fixtures';
-import { processOne, recomputeEur, recoverInterrupted, runQueue, type QueueDeps } from '../queue';
+import { processOne, recomputeEur, recoverInterrupted, runQueue, saveUserEdit, type QueueDeps } from '../queue';
 
 const LULU: Extraction = {
   date: '2024-12-16', amount: 12.5, currency: 'OMR', merchant: 'Lulu', place: 'Muscat', category: 'Shopping', subcategory: 'Supermercato',
@@ -143,4 +143,69 @@ test('runQueue senza chiave non fa nulla', async () => {
   await runQueue(deps);
   expect((await getReceipt(db, 'r1'))?.status).toBe('pending');
   expect(deps.extract).not.toHaveBeenCalled();
+});
+
+describe('modifiche dell\'utente durante l\'analisi', () => {
+  test('eliminato durante l\'analisi: resta eliminato', async () => {
+    const { db, pending } = await setup();
+    let deps!: QueueDeps;
+    ({ deps } = await setup({
+      extract: jest.fn(async () => {
+        const cur = (await getReceipt(db, 'r1'))!;
+        await saveReceipt(db, { ...cur, deleted: true, updatedAt: '2099-01-01T00:00:00.000Z' });
+        return LULU;
+      }),
+    }));
+    deps = { ...deps, db };
+    await processOne(deps, pending);
+    expect((await getReceipt(db, 'r1'))?.deleted).toBe(true);
+  });
+
+  test('modificato a mano durante l\'analisi: vincono i dati dell\'utente', async () => {
+    const { db, deps: base, pending } = await setup();
+    const deps: QueueDeps = {
+      ...base,
+      extract: jest.fn(async () => {
+        const cur = (await getReceipt(db, 'r1'))!;
+        await saveReceipt(db, { ...cur, merchant: 'Scritto a mano', updatedAt: '2099-01-01T00:00:00.000Z' });
+        return LULU;
+      }),
+    };
+    await processOne(deps, pending);
+    expect((await getReceipt(db, 'r1'))?.merchant).toBe('Scritto a mano');
+  });
+
+  test('snapshot vecchio della coda non sovrascrive una modifica successiva', async () => {
+    const { db, deps, pending } = await setup();
+    await saveReceipt(db, { ...pending, deleted: true, updatedAt: '2099-01-01T00:00:00.000Z' });
+    await processOne(deps, pending);
+    expect((await getReceipt(db, 'r1'))?.deleted).toBe(true);
+    expect(deps.extract).not.toHaveBeenCalled();
+  });
+});
+
+describe('saveUserEdit', () => {
+  test('cambio valuta/importo: salva e ricalcola l\'EUR', async () => {
+    const { db, deps } = await setup();
+    const done = await processOne(deps, (await getReceipt(db, 'r1'))!);
+    const r = await saveUserEdit(deps, done, { ...done, amount: 100, updatedAt: '2026-12-03T11:00:00.000Z' });
+    expect(r).toMatchObject({ amount: 100, amountEur: 246.98, status: 'done' });
+    expect((await getReceipt(db, 'r1'))?.amountEur).toBe(246.98);
+  });
+
+  test('modifica testuale: salva senza ricalcolo', async () => {
+    const { db, deps } = await setup();
+    const done = await processOne(deps, (await getReceipt(db, 'r1'))!);
+    (deps.getRate as jest.Mock).mockClear();
+    await saveUserEdit(deps, done, { ...done, place: 'Seeb', updatedAt: '2026-12-03T11:00:00.000Z' });
+    expect((await getReceipt(db, 'r1'))?.place).toBe('Seeb');
+    expect(deps.getRate).not.toHaveBeenCalled();
+  });
+
+  test('modifica di uno scontrino in attesa: vincono i dati inseriti e non resta bloccato', async () => {
+    const { db, deps, pending } = await setup();
+    const r = await saveUserEdit(deps, pending, { ...pending, amount: 40, currency: 'EUR', merchant: 'Bar', updatedAt: '2026-12-03T11:00:00.000Z' });
+    expect(r).toMatchObject({ status: 'done', amount: 40, merchant: 'Bar' });
+    expect((await getReceipt(db, 'r1'))?.status).toBe('done');
+  });
 });

@@ -74,6 +74,27 @@ export async function saveReceipt(db: Db, r: Receipt): Promise<void> {
   );
 }
 
+/**
+ * Scrive `r` solo se la riga ha ancora `expectedUpdatedAt` e non è eliminata
+ * (concorrenza ottimistica tra coda e modifiche dell'utente). Ritorna true se ha scritto.
+ */
+export async function saveReceiptIfUnchanged(db: Db, r: Receipt, expectedUpdatedAt: string): Promise<boolean> {
+  const values = [
+    r.date, r.amount, r.currency, r.amountEur, r.rate, r.rateDate, r.rateSource,
+    r.merchant, r.place, r.category, r.subcategory, r.status, r.error, r.attempts,
+    r.possibleDuplicateOf, r.updatedAt,
+  ];
+  await db.run(
+    `UPDATE receipts SET date = ?, amount = ?, currency = ?, amount_eur = ?, rate = ?, rate_date = ?, rate_source = ?,
+       merchant = ?, place = ?, category = ?, subcategory = ?, status = ?, error = ?, attempts = ?,
+       possible_duplicate_of = ?, updated_at = ?
+     WHERE id = ? AND updated_at = ? AND deleted = 0`,
+    [...values, r.id, expectedUpdatedAt],
+  );
+  const rows = await db.all<Row>('SELECT updated_at FROM receipts WHERE id = ?', [r.id]);
+  return rows[0]?.updated_at === r.updatedAt;
+}
+
 export async function receiptsByStatus(db: Db, statuses: ReceiptStatus[]): Promise<Receipt[]> {
   if (statuses.length === 0) return [];
   const rows = await db.all<Row>(

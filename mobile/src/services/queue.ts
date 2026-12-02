@@ -2,7 +2,7 @@
  * Coda di elaborazione degli scontrini: estrazione (GPT-4o) → tasso del giorno → EUR.
  * Gli scontrini restano in coda finché non c'è rete; nessun dialogo bloccante.
  */
-import { cacheRate, cachedRate, listReceipts, receiptsByStatus, saveReceipt } from '../db/repo';
+import { cacheRate, cachedRate, getReceipt, listReceipts, receiptsByStatus, saveReceipt, saveReceiptIfUnchanged } from '../db/repo';
 import type { Db } from '../db/db';
 import { FALLBACK_EUR_RATES, roundEur } from '../logic/currency';
 import { findPossibleDuplicate } from '../logic/duplicates';
@@ -26,16 +26,27 @@ export interface QueueDeps {
   onChange(): void;
 }
 
-async function save(deps: QueueDeps, r: Receipt): Promise<Receipt> {
-  const updated = { ...r, updatedAt: deps.now() };
-  await saveReceipt(deps.db, updated);
+/** La riga è cambiata (modifica o eliminazione dell'utente): la coda si ferma. */
+class Conflict extends Error {
+  constructor(readonly current: Receipt | null) {
+    super('conflict');
+  }
+}
+
+/** Salva `next` solo se la riga è ancora quella vista in `prev`. */
+async function save(deps: QueueDeps, prev: Receipt, next: Receipt): Promise<Receipt> {
+  let updated = { ...next, updatedAt: deps.now() };
+  if (updated.updatedAt <= prev.updatedAt) updated = { ...updated, updatedAt: new Date(Date.parse(prev.updatedAt) + 1).toISOString() };
+  if (!(await saveReceiptIfUnchanged(deps.db, updated, prev.updatedAt))) {
+    throw new Conflict(await getReceipt(deps.db, prev.id));
+  }
   deps.onChange();
   return updated;
 }
 
 export async function recoverInterrupted(deps: QueueDeps): Promise<void> {
   for (const r of await receiptsByStatus(deps.db, ['analyzing'])) {
-    await save(deps, { ...r, status: 'pending' });
+    await save(deps, r, { ...r, status: 'pending' }).catch(() => undefined);
   }
 }
 
@@ -45,9 +56,9 @@ async function markDuplicate(deps: QueueDeps, r: Receipt): Promise<Receipt> {
 }
 
 /** Passo del tasso: completa lo scontrino o lo lascia in attesa della rete. */
-async function convert(deps: QueueDeps, r: Receipt): Promise<Receipt> {
+async function convertStep(deps: QueueDeps, r: Receipt): Promise<Receipt> {
   if (r.amount === null || !r.currency) {
-    return save(deps, await markDuplicate(deps, { ...r, amountEur: null, rate: null, rateDate: null, rateSource: null, status: 'done', error: null, attempts: 0 }));
+    return save(deps, r, await markDuplicate(deps, { ...r, amountEur: null, rate: null, rateDate: null, rateSource: null, status: 'done', error: null, attempts: 0 }));
   }
 
   const cacheKey = r.date ?? `latest:${deps.today()}`;
@@ -61,22 +72,22 @@ async function convert(deps: QueueDeps, r: Receipt): Promise<Receipt> {
       const attempts = r.attempts + 1;
       const fallback = FALLBACK_EUR_RATES[r.currency];
       if (attempts < MAX_ATTEMPTS) {
-        return save(deps, { ...r, status: 'waiting_rate', attempts, error: null });
+        return save(deps, r, { ...r, status: 'waiting_rate', attempts, error: null });
       }
       if (fallback === undefined) {
-        return save(deps, await markDuplicate(deps, { ...r, status: 'done', attempts, amountEur: null, error: `Tasso non disponibile per ${r.currency}` }));
+        return save(deps, r, await markDuplicate(deps, { ...r, status: 'done', attempts, amountEur: null, error: `Tasso non disponibile per ${r.currency}` }));
       }
       result = { rate: fallback, rateDate: deps.today(), source: 'riserva', approximate: true };
     }
   }
 
   if (!result) {
-    return save(deps, await markDuplicate(deps, {
+    return save(deps, r, await markDuplicate(deps, {
       ...r, status: 'done', attempts: 0, amountEur: null, rate: null, rateDate: null, rateSource: null,
       error: `Tasso non disponibile per ${r.currency}`,
     }));
   }
-  return save(deps, await markDuplicate(deps, {
+  return save(deps, r, await markDuplicate(deps, {
     ...r,
     status: 'done',
     attempts: 0,
@@ -88,34 +99,62 @@ async function convert(deps: QueueDeps, r: Receipt): Promise<Receipt> {
   }));
 }
 
-export async function processOne(deps: QueueDeps, receipt: Receipt): Promise<Receipt> {
-  if (receipt.status === 'waiting_rate') return convert(deps, receipt);
-
-  const apiKey = await deps.getApiKey();
-  if (!apiKey) return save(deps, { ...receipt, status: 'pending', error: 'Chiave OpenAI mancante' });
-
-  let r = await save(deps, { ...receipt, status: 'analyzing' });
+async function run(deps: QueueDeps, fn: () => Promise<Receipt>): Promise<Receipt> {
   try {
-    const image = await deps.readImageBase64(r.file);
-    const x = await deps.extract(apiKey, image, deps.fetchFn);
-    r = {
-      ...r,
-      date: x.date, amount: x.amount, currency: x.currency, merchant: x.merchant, place: x.place,
-      category: x.category, subcategory: x.subcategory, attempts: 0, error: null,
-    };
+    return await fn();
   } catch (e) {
-    if (e instanceof NetworkError) return save(deps, { ...r, status: 'pending' });
-    if (e instanceof AuthError) return save(deps, { ...r, status: 'error', error: e.message });
-    const attempts = r.attempts + 1;
-    const message = e instanceof Error ? e.message : String(e);
-    return save(deps, { ...r, attempts, error: message, status: attempts >= MAX_ATTEMPTS ? 'error' : 'pending' });
+    if (e instanceof Conflict) return e.current as Receipt;
+    throw e;
   }
-  return convert(deps, r);
+}
+
+export async function processOne(deps: QueueDeps, receipt: Receipt): Promise<Receipt> {
+  return run(deps, async () => {
+    if (receipt.status === 'waiting_rate') return convertStep(deps, receipt);
+
+    const apiKey = await deps.getApiKey();
+    if (!apiKey) return save(deps, receipt, { ...receipt, status: 'pending', error: 'Chiave OpenAI mancante' });
+
+    let r = await save(deps, receipt, { ...receipt, status: 'analyzing' });
+    try {
+      const image = await deps.readImageBase64(r.file);
+      const x = await deps.extract(apiKey, image, deps.fetchFn);
+      const analyzed = {
+        ...r,
+        date: x.date, amount: x.amount, currency: x.currency, merchant: x.merchant, place: x.place,
+        category: x.category, subcategory: x.subcategory, attempts: 0, error: null,
+      };
+      r = await save(deps, r, analyzed);
+    } catch (e) {
+      if (e instanceof Conflict) throw e;
+      if (e instanceof NetworkError) return save(deps, r, { ...r, status: 'pending' });
+      if (e instanceof AuthError) return save(deps, r, { ...r, status: 'error', error: e.message });
+      const attempts = r.attempts + 1;
+      const message = e instanceof Error ? e.message : String(e);
+      return save(deps, r, { ...r, attempts, error: message, status: attempts >= MAX_ATTEMPTS ? 'error' : 'pending' });
+    }
+    return convertStep(deps, r);
+  });
 }
 
 /** Ricalcola l'EUR dopo una modifica di data, importo o valuta. */
 export async function recomputeEur(deps: QueueDeps, r: Receipt): Promise<Receipt> {
-  return convert(deps, { ...r, status: 'waiting_rate', attempts: 0 });
+  return run(deps, () => convertStep(deps, { ...r, status: 'waiting_rate', attempts: 0 }));
+}
+
+/**
+ * Salvataggio di una modifica fatta a mano. I dati dell'utente vincono: se lo scontrino era
+ * in coda o in analisi non viene più rianalizzato (resta il pulsante Riprova); se cambiano
+ * data, importo o valuta l'EUR viene ricalcolato.
+ */
+export async function saveUserEdit(deps: QueueDeps, original: Receipt, edited: Receipt): Promise<Receipt> {
+  const queued = original.status === 'pending' || original.status === 'analyzing' || original.status === 'error';
+  const moneyChanged =
+    edited.date !== original.date || edited.amount !== original.amount || edited.currency !== original.currency;
+  const toSave: Receipt = queued ? { ...edited, status: 'waiting_rate', error: null, attempts: 0 } : edited;
+  await saveReceipt(deps.db, toSave);
+  deps.onChange();
+  return queued || moneyChanged ? recomputeEur(deps, toSave) : toSave;
 }
 
 const running = new WeakMap<Db, { promise: Promise<void>; again: boolean }>();

@@ -2,7 +2,8 @@
 import JSZip from 'jszip';
 import { getProject, listReceipts, saveProject, saveReceipt } from '../db/repo';
 import type { Db } from '../db/db';
-import { mergeProjectFile, type MergeSummary, type ProjectFile } from '../logic/merge';
+import { mergeProjectFile, normalizeIncomingReceipt, type MergeSummary, type ProjectFile } from '../logic/merge';
+import type { Receipt } from '../logic/types';
 
 export interface FileIO {
   readBase64(path: string): Promise<string>;
@@ -59,27 +60,36 @@ export async function importProject(
   const originalNames = new Map<string, string>();
   incoming = {
     ...incoming,
-    receipts: (incoming.receipts ?? []).map((r) => {
-      const safe = safeFileName(r.file);
-      originalNames.set(r.id, r.file);
-      return { ...r, file: safe };
-    }),
+    receipts: (incoming.receipts ?? [])
+      .map((raw) => normalizeIncomingReceipt(raw, incoming.project.id))
+      .filter((r): r is Receipt => r !== null)
+      .map((r) => {
+        originalNames.set(r.id, r.file);
+        return { ...r, file: safeFileName(r.file) };
+      }),
   };
 
   const localProject = await getProject(db, incoming.project?.id);
   const localReceipts = localProject ? await listReceipts(db, localProject.id, true) : [];
   const result = mergeProjectFile(localProject, localReceipts, incoming);
 
-  await saveProject(db, result.project);
+  // Prima le foto (fuori dal database), poi tutte le righe in un'unica transazione
   for (const r of result.upserts) {
-    if (!r.deleted) {
-      const dest = io.photoPath(r.file);
-      const entry = zip.file(`foto/${originalNames.get(r.id)}`) ?? zip.file(`foto/${r.file}`);
-      if (entry && !(await io.exists(dest))) {
-        await io.writeBase64(dest, await entry.async('base64'));
-      }
+    if (r.deleted) continue;
+    const dest = io.photoPath(r.file);
+    const entry = zip.file(`foto/${originalNames.get(r.id)}`) ?? zip.file(`foto/${r.file}`);
+    if (entry && !(await io.exists(dest))) {
+      await io.writeBase64(dest, await entry.async('base64'));
     }
-    await saveReceipt(db, r);
+  }
+  await db.exec('BEGIN');
+  try {
+    await saveProject(db, result.project);
+    for (const r of result.upserts) await saveReceipt(db, r);
+    await db.exec('COMMIT');
+  } catch (e) {
+    await db.exec('ROLLBACK');
+    throw e;
   }
   return { projectId: result.project.id, ...result.summary };
 }

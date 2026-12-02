@@ -101,3 +101,18 @@ test('exportFileName sostituisce i caratteri non validi', () => {
   expect(exportFileName('Oman/2026: spese')).toBe('Oman_2026_ spese.scontrini');
   expect(exportFileName('  ')).toBe('Progetto.scontrini');
 });
+
+test('scontrini malformati: normalizzati o scartati, stato "analyzing" torna in coda, niente import parziale', async () => {
+  const zip = new JSZip();
+  const good = makeReceipt({ id: 'ok', status: 'analyzing' });
+  const partial: any = { id: 'partial', updatedAt: '2026-01-01T00:00:00.000Z', amount: '12,5', category: 'Musei' };
+  const noId: any = { merchant: 'senza id' };
+  zip.file('project.json', JSON.stringify({ formatVersion: 1, project: makeProject(), receipts: [good, partial, noId] }));
+  const d = await db();
+  const res = await importProject(d, memoryIO(), await zip.generateAsync({ type: 'base64' }));
+  expect(res.nuovi).toBe(2);
+  const rows = await listReceipts(d, 'p1');
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  expect(byId.ok.status).toBe('pending');
+  expect(byId.partial).toMatchObject({ amount: 12.5, category: 'Altro', status: 'pending', file: 'foto.jpg', merchant: '', hash: '' });
+});

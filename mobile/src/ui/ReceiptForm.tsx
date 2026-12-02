@@ -5,7 +5,7 @@ import { normalizeCurrency, parseAmount } from '../logic/currency';
 import { currencyDecimals, formatDateIt, formatNumberIt, parseDateInput } from '../logic/format';
 import { CATEGORIES, type Category, type Receipt } from '../logic/types';
 import { photoFile } from '../services/fileIO';
-import { recomputeEur } from '../services/queue';
+import { saveUserEdit } from '../services/queue';
 import { useApp, useLoad } from './AppContext';
 import { Button } from './Button';
 import { statusLabel } from './ReceiptRow';
@@ -17,9 +17,15 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
   const [form, setForm] = useState({ date: '', amount: '', currency: '', merchant: '', place: '', subcategory: '' });
   const [category, setCategory] = useState<Category>('Altro');
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!r) return;
+    if (!r || r.id !== id) return;
+    // Non cancellare ciò che l'utente sta scrivendo se la coda aggiorna lo scontrino
+    if (dirty && loadedId === r.id) return;
+    setLoadedId(r.id);
+    setDirty(false);
     setForm({
       date: formatDateIt(r.date),
       amount: r.amount === null ? '' : formatNumberIt(r.amount, currencyDecimals(r.currency)).replace(/\./g, ''),
@@ -27,12 +33,16 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
       merchant: r.merchant, place: r.place, subcategory: r.subcategory,
     });
     setCategory(r.category);
-  }, [r?.id, r?.updatedAt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r?.id, r?.updatedAt, id]);
 
-  if (!r) return null;
+  if (!r || r.id !== id) return null;
   if (r.deleted) return <Text style={[ui.muted, { padding: 20 }]}>Scontrino eliminato.</Text>;
 
-  const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: keyof typeof form) => (v: string) => {
+    setDirty(true);
+    setForm((f) => ({ ...f, [k]: v }));
+  };
   const status = statusLabel(r);
 
   async function save() {
@@ -49,9 +59,8 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
     };
     setBusy(true);
     try {
-      const moneyChanged = date !== r.date || amount !== r.amount || currency !== r.currency;
-      if (moneyChanged && r.status !== 'pending' && r.status !== 'analyzing') await recomputeEur(deps, updated);
-      else await saveReceipt(db, updated);
+      await saveUserEdit(deps, r, updated);
+      setDirty(false);
       refresh();
       kick();
     } finally {
@@ -120,7 +129,10 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
         {CATEGORIES.map((c) => (
           <Pressable
             key={c}
-            onPress={() => setCategory(c)}
+            onPress={() => {
+              setDirty(true);
+              setCategory(c);
+            }}
             style={{
               paddingVertical: 6, paddingHorizontal: 10, borderRadius: 14, margin: 3,
               backgroundColor: category === c ? colors.primary : '#E5E5EA',
