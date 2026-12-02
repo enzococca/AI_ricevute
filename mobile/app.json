@@ -9,7 +9,38 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.enzococca.scontrini",
-      "appleTeamId": "668967U5LQ"
+      "appleTeamId": "668967U5LQ",
+      "infoPlist": {
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Progetto Scontrini",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": [
+              "com.enzococca.scontrini.project"
+            ]
+          }
+        ],
+        "UTExportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "com.enzococca.scontrini.project",
+            "UTTypeDescription": "Progetto Scontrini",
+            "UTTypeConformsTo": [
+              "public.data",
+              "public.zip-archive"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "scontrini"
+              ],
+              "public.mime-type": [
+                "application/x-scontrini"
+              ]
+            }
+          }
+        ],
+        "LSSupportsOpeningDocumentsInPlace": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +50,49 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.enzococca.scontrini"
+      "package": "com.enzococca.scontrini",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content",
+              "mimeType": "application/zip"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/octet-stream"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-scontrini"
+            }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "file",
+              "host": "*",
+              "pathPattern": ".*\\.scontrini"
+            },
+            {
+              "scheme": "content",
+              "host": "*",
+              "pathPattern": ".*\\.scontrini"
+            }
+          ]
+        }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -35,7 +108,8 @@
           "cameraPermission": "Serve la fotocamera per fotografare gli scontrini",
           "photosPermission": "Serve l'accesso alle foto per scegliere gli scontrini"
         }
-      ]
+      ],
+      "expo-document-picker"
     ],
     "scheme": "scontrini",
     "experiments": {

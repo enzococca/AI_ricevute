@@ -59,3 +59,9 @@ test('scontrini del file con projectId diverso vengono riassegnati al progetto',
 test('formato non supportato -> errore', () => {
   expect(() => mergeProjectFile(null, [], { ...file(), formatVersion: 2 } as any)).toThrow('Formato file non supportato');
 });
+
+test('scontrino cancellato mai visto in locale: salvato come tombstone ma non conta come nuovo', () => {
+  const r = mergeProjectFile(null, [], file([makeReceipt(), makeReceipt({ id: 'gone', deleted: true })]));
+  expect(r.summary).toEqual({ nuovi: 1, aggiornati: 0, eliminati: 0, invariati: 1 });
+  expect(r.upserts.map((x) => x.id)).toEqual(['r1', 'gone']);
+});

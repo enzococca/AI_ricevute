@@ -43,7 +43,7 @@ test('export -> import su un altro dispositivo ricrea progetto, scontrini e foto
   const other = await db();
   const otherIO = memoryIO();
   const res = await importProject(other, otherIO, zip);
-  expect(res).toEqual({ projectId: 'p1', nuovi: 2, aggiornati: 0, eliminati: 0, invariati: 0 });
+  expect(res).toEqual({ projectId: 'p1', nuovi: 1, aggiornati: 0, eliminati: 0, invariati: 1 });
   expect((await getProject(other, 'p1'))?.name).toBe('Viaggio Oman');
   expect((await listReceipts(other, 'p1')).map((r) => r.id)).toEqual(['a']);
   expect(otherIO.files['/doc/foto/a.jpg']).toBe('QUFB');

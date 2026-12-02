@@ -43,7 +43,9 @@ export function mergeProjectFile(
     const candidate = { ...remote, projectId: project.id };
     const local = byId.get(remote.id);
     if (!local) {
-      summary.nuovi++;
+      // una cancellazione di uno scontrino mai visto non è una novità per l'utente
+      if (remote.deleted) summary.invariati++;
+      else summary.nuovi++;
       upserts.push(candidate);
     } else if (remote.updatedAt > local.updatedAt) {
       if (remote.deleted && !local.deleted) summary.eliminati++;

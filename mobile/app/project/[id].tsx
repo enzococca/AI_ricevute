@@ -85,10 +85,10 @@ export default function ProjectScreen() {
         ListEmptyComponent={<Text style={[ui.muted, { padding: 20 }]}>Nessuno scontrino: usa Fotocamera o Galleria.</Text>}
       />
       <View style={[ui.row, { padding: 8, paddingBottom: 28, flexWrap: 'wrap' }]}>
-        <Button title="Fotocamera" onPress={() => run(() => add('camera'))} />
-        <Button title="Galleria" onPress={() => run(() => add('library'))} />
-        <Button title="Esporta Excel" kind="secondary" onPress={() => run(() => shareExcel(db, id))} />
-        <Button title="Esporta PDF" kind="secondary" onPress={() => run(() => sharePdf(db, id))} />
+        <Button half title="Fotocamera" onPress={() => run(() => add('camera'))} />
+        <Button half title="Galleria" onPress={() => run(() => add('library'))} />
+        <Button half title="Esporta Excel" kind="secondary" onPress={() => run(() => shareExcel(db, id))} />
+        <Button half title="Esporta PDF" kind="secondary" onPress={() => run(() => sharePdf(db, id))} />
       </View>
     </View>
   );

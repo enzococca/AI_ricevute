@@ -2,6 +2,9 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AppProvider } from '../src/ui/AppContext';
 
+/** Aprendo un file .scontrini dall'esterno, sotto l'importazione c'è la lista progetti. */
+export const unstable_settings = { anchor: 'index' };
+
 export default function RootLayout() {
   return (
     <AppProvider>
