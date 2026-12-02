@@ -1,25 +1,22 @@
 """
-Automatically generated file from migration script.
+Gestione delle conversioni di valuta con più fonti e fallback.
 """
 
-
 import os
-
-from PyQt5.QtWidgets import (
-     QInputDialog, QMessageBox, QLineEdit
-)
-
+import time
 
 import requests
-import time
-from forex_python.converter import CurrencyRates
+
+from ..utils.api_keys import find_exchange_key
+
+_UNSET = object()
+HTTP_TIMEOUT = 10
 
 
 class CurrencyConversionManager:
     """Gestisce le conversioni di valuta usando multiple fonti."""
 
-    def __init__(self, processor):
-
+    def __init__(self, processor, exchange_api_key=_UNSET, fixer_api_key=None):
         self.conversion_rates = {}
         self.sources = [
             self.try_exchangerate_api,
@@ -30,93 +27,20 @@ class CurrencyConversionManager:
         self.last_update = {}
         self.update_interval = 3600  # 1 ora
         self.logger = processor
-        #self.logger.log_action("dajie")
-        try:
-            self.exchange_api_key = self.load_or_get_exchange_api_key(processor, allow_skip=True)
-            if self.exchange_api_key is None:
-                self.logger.log_action("Exchange Rate API key non configurata. Verranno usati i tassi di fallback.")
-            else:
-                self.logger.log_action("Exchange Rate API key configurata con successo.")
-        except Exception as e:
-            self.logger.log_action(f"Errore nel caricamento dell'API key di Exchange: {str(e)}")
-            self.exchange_api_key = None
+        self.fixer_api_key = fixer_api_key or os.environ.get("FIXER_API_KEY")
 
-    def load_or_get_exchange_api_key(self,parent_widget,allow_skip=True):
-        """
-        Carica l'API key per Exchange Rate da file o chiede all'utente di inserirla.
-
-        Args:
-            parent_widget: Widget genitore per il dialogo di input
-            allow_skip: Permette di saltare l'inserimento della chiave
-
-        Returns:
-            str: API key valida o None se saltato
-        """
-        api_key_file = "exchange_api_key.txt"
-
-        def is_valid_api_key(key):
-            """Verifica se l'API key ha il formato corretto"""
-            return len(key) >= 24
-
-        def save_api_key(key):
+        if exchange_api_key is _UNSET:
             try:
-                with open(api_key_file, "w") as f:
-                    f.write(key.strip())
-                return True
+                exchange_api_key = find_exchange_key()
             except Exception as e:
-                print(f"Errore nel salvare l'API key di Exchange: {str(e)}")
-                return False
+                self.logger.log_action(f"Errore nel caricamento dell'API key di Exchange: {str(e)}")
+                exchange_api_key = None
+        self.exchange_api_key = exchange_api_key
 
-        try:
-            if os.path.exists(api_key_file):
-                with open(api_key_file, "r") as f:
-                    api_key = f.read().strip()
-                    if is_valid_api_key(api_key):
-                        return api_key
-        except Exception as e:
-            print(f"Errore nella lettura dell'API key di Exchange: {str(e)}")
-
-        # Messaggio per chiedere se si vuole inserire la chiave
-        if allow_skip:
-            reply = QMessageBox.question(
-                parent_widget,
-                'Exchange Rate API Key',
-                'Vuoi configurare l\'API key di Exchange Rate?\nSe non la configuri, verranno usati i tassi di fallback.',
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
-
-            if reply == QMessageBox.No:
-                return None
-
-        while True:
-            api_key, ok = QInputDialog.getText(
-                parent_widget,
-                "Inserisci Exchange Rate API Key",
-                "Inserisci la tua Exchange Rate API key:\n(o premi Annulla per usare i tassi di fallback)",
-                QLineEdit.Password
-            )
-
-            if not ok:
-                if allow_skip:
-                    return None
-                else:
-                    raise ValueError("È necessaria una API key valida per Exchange Rate per continuare")
-
-            if is_valid_api_key(api_key):
-                if save_api_key(api_key):
-                    return api_key
-            else:
-                msg = QMessageBox.warning(
-                    parent_widget,
-                    "API Key non valida",
-                    "L'API key di Exchange Rate non sembra valida.\nVuoi riprovare?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.Yes
-                )
-                if msg == QMessageBox.No and allow_skip:
-                    return None
-
+        if self.exchange_api_key is None:
+            self.logger.log_action("Exchange Rate API key non configurata. Verranno usate le altre fonti/fallback.")
+        else:
+            self.logger.log_action("Exchange Rate API key configurata con successo.")
 
     def get_fallback_rate(self, from_currency, to_currency):
         """Ottiene un tasso di fallback in caso di fallimento della richiesta online."""
@@ -147,6 +71,9 @@ class CurrencyConversionManager:
             ('OMR', 'EUR'): 2.27,
         }
 
+        if from_currency == to_currency:
+            return 1.0
+
         rate = fallback_rates.get((from_currency, to_currency))
         if rate is not None:
             self.logger.log_action(f"Usato tasso di fallback: {rate} per {from_currency} a {to_currency}.")
@@ -154,15 +81,17 @@ class CurrencyConversionManager:
             self.logger.log_action(f"Tasso di fallback non disponibile per la coppia {from_currency} a {to_currency}.")
         return rate
 
-
     def try_fixer_io(self, from_currency, to_currency):
-        """Tenta di ottenere il tasso di cambio da fixer.io."""
-        api_key = "api_key_fixer"  # Sostituisci con la tua chiave API
-        url = f"http://data.fixer.io/api/latest?access_key={api_key}&base={from_currency}&symbols={to_currency}"
+        """Tenta di ottenere il tasso di cambio da fixer.io (richiede FIXER_API_KEY)."""
+        if not self.fixer_api_key:
+            return None
+
+        url = "http://data.fixer.io/api/latest"
+        params = {"access_key": self.fixer_api_key, "base": from_currency, "symbols": to_currency}
 
         try:
-            response = requests.get(url)
-            response.raise_for_status()  # Solleva un errore per risposte HTTP errate
+            response = requests.get(url, params=params, timeout=HTTP_TIMEOUT)
+            response.raise_for_status()
             data = response.json()
 
             if data.get("success"):
@@ -173,7 +102,7 @@ class CurrencyConversionManager:
                 self.logger.log_action("Errore nella risposta di fixer.io.")
         except Exception as e:
             self.logger.log_action(f"Errore durante la richiesta a fixer.io: {str(e)}")
-        return None  # Ritorna None in caso di errore
+        return None
 
     def convert_currency(self, amount, from_currency, to_currency):
         """Converte la valuta usando il tasso appropriato."""
@@ -198,21 +127,26 @@ class CurrencyConversionManager:
             self.logger.log_action(f"Errore nella conversione: {str(e)}")
             return amount
 
-    async def get_conversion_rate(self, from_currency: str, to_currency: str = "EUR") -> tuple:
-        """Ottiene il tasso di conversione dalla fonte più affidabile disponibile."""
+    async def get_conversion_rate(self, from_currency: str, to_currency: str = "EUR"):
+        """Ottiene il tasso di conversione dalla fonte più affidabile disponibile (con cache)."""
+        import asyncio
         try:
             key = f"{from_currency}_{to_currency}"
             current_time = time.time()
 
-            # Controlla se abbiamo un tasso recente
             if (key in self.conversion_rates and
                     current_time - self.last_update.get(key, 0) < self.update_interval):
                 return self.conversion_rates[key]
 
-            # Prova ogni fonte in ordine
             for source in self.sources:
                 try:
-                    rate, source_name = await source(from_currency, to_currency)
+                    result = source(from_currency, to_currency)
+                    if asyncio.iscoroutine(result):
+                        result = await result
+                    if isinstance(result, tuple):
+                        rate, source_name = result
+                    else:
+                        rate, source_name = result, source.__name__
                     if rate:
                         self.conversion_rates[key] = {
                             "rate": rate,
@@ -221,7 +155,7 @@ class CurrencyConversionManager:
                         }
                         self.last_update[key] = current_time
                         return self.conversion_rates[key]
-                except:
+                except Exception:
                     continue
 
             raise ValueError(f"Nessuna fonte disponibile per la conversione {from_currency} -> {to_currency}")
@@ -238,7 +172,8 @@ class CurrencyConversionManager:
 
         try:
             import aiohttp
-            async with aiohttp.ClientSession() as session:
+            timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
                 url = f"https://v6.exchangerate-api.com/v6/{self.exchange_api_key}/pair/{from_currency}/{to_currency}"
                 async with session.get(url) as response:
                     if response.status == 200:
@@ -257,10 +192,8 @@ class CurrencyConversionManager:
     async def try_forex_python(self, from_currency: str, to_currency: str) -> tuple:
         """Prova a usare Forex-Python."""
         try:
-
-            c = CurrencyRates()
-            rate = c.get_rate(from_currency, to_currency)
-            return rate, "Forex-Pythonfrom langchain.prompts import PromptTemplate"
-        except:
+            from forex_python.converter import CurrencyRates
+            rate = CurrencyRates().get_rate(from_currency, to_currency)
+            return rate, "Forex-Python"
+        except Exception:
             return None, None
-

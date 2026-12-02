@@ -51,17 +51,16 @@ Conversione automatica di tutti gli importi in EUR.
 - Pulsante "Indicizza archivio" per indicizzare gli scontrini già presenti
 - Basato su RAG-Anything (multimodale) + OpenAI gpt-4o-mini
 
-**Installazione aggiuntiva:**
+**Installazione aggiuntiva** (solo esecuzione da sorgente, non inclusa negli eseguibili perché richiede PyTorch):
 ```bash
-pip install 'raganything[all]'
-# MinerU (incluso) per il parsing delle immagini scontrino
+pip install -r requirements-rag.txt   # raganything[all], include MinerU
 ```
 
-### 🔄 Funzionalità in Sviluppo
-- [ ] Monitoraggio cartella automatico
-- [ ] Rilevamento duplicati
-- [ ] Ottimizzazione immagini
-- [ ] Logging avanzato
+### 🔄 Altre funzionalità
+- [x] Monitoraggio cartella automatico (`da_elaborare/`)
+- [x] Rilevamento duplicati
+- [x] Ottimizzazione immagini
+- [ ] App Android
 
 ## Casi d'Uso
 
@@ -71,68 +70,71 @@ pip install 'raganything[all]'
 ✓ Analisi tendenze di spesa  
 ✓ Gestione multi-valuta
 
-## Requisiti di Sistema
+## Eseguibili pronti (Windows e macOS)
+
+Ogni push su `main` compila automaticamente con GitHub Actions
+(tab **Actions** → ultimo run → *Artifacts*):
+
+- **Windows**: `AnalizzatoreScontrini.exe` (un unico file)
+- **macOS** (Apple Silicon): `AnalizzatoreScontrini-macOS.zip` → contiene `AnalizzatoreScontrini.app`
+
+Creando un tag `v*` (es. `git tag v1.0.0 && git push --tags`) entrambi vengono allegati a una **Release**.
+Non serve installare Python. Al primo avvio l'app chiede la chiave OpenAI.
+
+> **macOS**: l'app non è firmata da Apple. La prima volta aprila con *tasto destro → Apri*
+> (oppure Impostazioni di Sistema → Privacy e sicurezza → "Apri comunque").
+
+## Esecuzione da sorgente
 
 ```bash
-# Dipendenze principali
-python >= 3.9
-PyQt5
-langchain
-openai
-fpdf2
-pandas
-raganything
-```
-
-## Installazione
-
-```bash
-# Clona il repository
-git clone [repository-url]
-
-# Installa le dipendenze
+cd receipt_analyzer
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-```
-
-## Configurazione
-
-1. Crea un file `.env` nella root del progetto
-2. Aggiungi le seguenti variabili:
-```env
-OPENAI_API_KEY=your-api-key
-EXCHANGE_RATE_API_KEY=your-api-key
-FIXER_API_KEY=your-api-key
-```
-
-## Utilizzo
-
-```bash
-# Avvia l'applicazione
+# facoltativo, per la ricerca RAG: pip install -r requirements-rag.txt
 python main.py
 ```
 
-### Caricamento Scontrini
-1. Clicca su "Carica Scontrini"
-2. Seleziona uno o più file immagine
-3. Attendi l'elaborazione automatica
+Test: `python -m pytest -q` (dalla cartella `receipt_analyzer`).
 
-### Esportazione Report
-- PDF: Clicca su "Esporta PDF"
-- Excel: Clicca su "Aggiorna Excel"
+## Configurazione
 
-## Struttura Cartelle
+Al primo avvio l'app chiede la **OpenAI API key** (obbligatoria) e, facoltativamente, la chiave
+**ExchangeRate-API**. Vengono salvate nella cartella dati. In alternativa si possono usare variabili d'ambiente:
 
+| Variabile | Uso |
+|---|---|
+| `OPENAI_API_KEY` | chiave OpenAI (GPT-4o) |
+| `EXCHANGE_RATE_API_KEY` | tassi di cambio aggiornati (facoltativa) |
+| `FIXER_API_KEY` | fonte alternativa tassi (facoltativa) |
+| `RICEVUTE_DATA_DIR` | cartella dati personalizzata |
+
+## Cartella dati
+
+| Modalità | Percorso |
+|---|---|
+| da sorgente | `receipt_analyzer/data/` |
+| exe Windows | `%APPDATA%\AnalizzatoreScontrini\` |
+| app macOS | `~/Library/Application Support/AnalizzatoreScontrini/` |
+
+Il pulsante **Apri cartella dati** la apre direttamente. Contiene:
+
+- `scontrini/` – archivio delle immagini elaborate
+- `da_elaborare/` – **le immagini copiate qui vengono analizzate automaticamente**
+- `Reports/` – `pagamenti.xlsx` e i report PDF
+
+Sono supportate anche le foto HEIC dell'iPhone (convertite automaticamente in JPEG).
+
+## Creare l'eseguibile in locale
+
+```bash
+cd receipt_analyzer
+pip install pyinstaller
+pyinstaller --noconfirm AnalizzatoreScontrini.spec   # output in dist/
 ```
-project/
-│
-├── main.py           # Entry point
-├── requirements.txt  # Dipendenze
-├── README.md        # Documentazione
-│
-├── scontrini/       # Cartella monitorata
-├── Reports/         # Output report
-└── fonts/          # Font per PDF
-```
+
+PyInstaller crea l'eseguibile solo per il sistema su cui gira: su Windows ottieni `dist/AnalizzatoreScontrini.exe`,
+su macOS `dist/AnalizzatoreScontrini.app`.
 
 ## Contribuire
 

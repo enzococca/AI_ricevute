@@ -34,6 +34,21 @@ class FileAgent:
         except Exception as e:
             print(f"Errore nel salvataggio della cronologia: {str(e)}")
 
+    @staticmethod
+    def file_hash(file_path: str):
+        import hashlib
+        try:
+            with open(file_path, "rb") as f:
+                return hashlib.md5(f.read()).hexdigest()
+        except OSError:
+            return None
+
+    def forget(self, file_hash: str):
+        """Rimuove un file dalla cronologia (es. se l'elaborazione è fallita)."""
+        if file_hash and file_hash in self.file_history:
+            self.file_history.discard(file_hash)
+            self.save_history()
+
     def is_duplicate(self, file_path: str) -> bool:
         """Controlla se il file è un duplicato."""
         import hashlib

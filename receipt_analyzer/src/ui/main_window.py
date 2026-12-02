@@ -1,21 +1,21 @@
 """
-Automatically generated file from migration script.
+Finestra principale dell'applicazione.
 """
 
+import os
 import time
 import json
+import shutil
 from datetime import datetime
 
-from PyQt5.QtGui import QTextCharFormat, QColor, QFont
+import pandas as pd
 from watchdog.observers import Observer
 
-import pandas as pd
-
-from PyQt5.QtWidgets import (QMainWindow, QVBoxLayout, QPushButton, QTableWidget,
-    QTableWidgetItem, QFileDialog, QLabel, QHeaderView, QWidget, QTextEdit,
-    QLineEdit, QHBoxLayout)
-from PyQt5.QtCore import pyqtSignal, pyqtSlot
-
+from PyQt5.QtGui import QTextCharFormat, QColor, QFont, QDesktopServices
+from PyQt5.QtWidgets import (QMainWindow, QVBoxLayout, QHBoxLayout, QPushButton, QTableWidget,
+    QTableWidgetItem, QFileDialog, QLabel, QHeaderView, QWidget, QTextEdit, QInputDialog,
+    QLineEdit)
+from PyQt5.QtCore import pyqtSignal, pyqtSlot, QTimer, QUrl
 
 from ..agents.expense_analyzer import ExpenseAnalysisAgent
 from ..services.receipt_watcher import ReceiptWatcher
@@ -25,9 +25,29 @@ from ..models.currency_manager import CurrencyConversionManager
 from ..services.receipt_analyzer import ReceiptAnalysisChain
 from ..agents.file_agent import FileAgent
 from ..agents.ocr_agent import OCRAgent
-from ..utils.config import *
+from ..utils import api_keys
+from ..utils.currency import normalize_currency
+from ..utils.config import (DATA_DIR, WATCH_DIR, INBOX_DIR, REPORTS_DIR, EXCEL_PATH,
+                            FONTS_DIR, CONFIG_DIR, IMAGE_EXTENSIONS,
+                            RAG_STORAGE_DIR, RAG_OUTPUT_DIR)
 from ..services.rag_service import RagReceiptService
 from ..workers.rag_workers import RagIndexWorker, RagQueryWorker
+
+EXCHANGE_SKIP_MARKER = os.path.join(CONFIG_DIR, ".exchange_key_skip")
+
+
+def rag_available() -> bool:
+    """RAG-Anything è opzionale (pesante): non è incluso negli eseguibili."""
+    import importlib.util
+    return importlib.util.find_spec("raganything") is not None
+
+# Tassi statici usati solo se il worker non è riuscito a convertire
+STATIC_EUR_RATES = {
+    "EUR": 1.0,
+    "OMR": 2.42,
+    "AED": 0.25,
+    "USD": 0.92,
+}
 
 
 class ConsoleWidget(QWidget):
@@ -85,37 +105,83 @@ class ConsoleWidget(QWidget):
         self.console.setTextCursor(cursor)
         self.console.ensureCursorVisible()
 
+
+
 class ReceiptProcessor(QMainWindow):
-    # Aggiungi un segnale personalizzato per il logging
+    # Segnale per il logging (può essere emesso da qualunque thread)
     log_signal = pyqtSignal(str)
+    # Segnale emesso dal watcher della cartella "da_elaborare"
+    file_detected = pyqtSignal(str)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Analisi Scontrini con IA")
         self.setGeometry(100, 100, 1200, 800)
         self.setup_ui()
-        # Inizializza gli agenti
-        self.date_formatter = DateFormatterAgent()
-        self.currency_conversion_manager = CurrencyConversionManager(self)
-        self.receipt_analysis_chain = ReceiptAnalysisChain(self)
-        self.file_agent = FileAgent(WATCH_DIR)  # Aggiunto FileAgent
-        self.ocr_agent = OCRAgent()  # Aggiunto OCRAgent
 
-        # Connetti il segnale di log al metodo di logging
         self.log_signal.connect(self.log_action)
-
+        self.file_detected.connect(self.on_file_detected)
 
         self.data = []
+        self.current_workers = []
+        self.observer = None
         self.rag_service = None          # creato lazy: serve la chiave API
         self._rag_workers = []           # mantiene i riferimenti (evita GC dei QThread)
-        self.current_workers = []
-        self.start_watching()
-        self.receipt_analysis_chain = ReceiptAnalysisChain(self)
 
-    @pyqtSlot(str)
-    def log_action(self, message: str):
+        # Agenti
+        self.date_formatter = DateFormatterAgent()
+        self.file_agent = FileAgent(WATCH_DIR)
+        self.ocr_agent = OCRAgent()
+
+        # API key e servizi
+        self.openai_api_key = api_keys.find_openai_key()
+        self.currency_conversion_manager = CurrencyConversionManager(
+            self, exchange_api_key=self._load_exchange_key()
+        )
+        self.receipt_analysis_chain = None
+
+        self.log_action(f"Cartella dati: {DATA_DIR}")
+        self.log_action(f"Copia le immagini in '{INBOX_DIR}' per elaborarle automaticamente.")
+
+        self.start_watching()
+        # Chiede la chiave OpenAI dopo che la finestra è visibile
+        QTimer.singleShot(0, self._ensure_analysis_chain)
+
+    # ------------------------------------------------------------------ setup
+    def _load_exchange_key(self):
+        key = api_keys.find_exchange_key()
+        if key or os.path.exists(EXCHANGE_SKIP_MARKER):
+            return key
+        key = api_keys.ask_exchange_key(self)
+        if key is None:
+            # Non richiedere di nuovo a ogni avvio
+            try:
+                open(EXCHANGE_SKIP_MARKER, "w").close()
+            except OSError:
+                pass
+        return key
+
+    def _ensure_analysis_chain(self) -> bool:
+        """Garantisce che chiave OpenAI e catena LLM siano pronte."""
+        if self.receipt_analysis_chain is not None:
+            return True
+        if not self.openai_api_key:
+            self.openai_api_key = api_keys.ask_openai_key(self)
+        if not self.openai_api_key:
+            self.log_action("API key OpenAI non configurata: l'analisi degli scontrini è disabilitata.", "warning")
+            self.status_label.setText("API key OpenAI mancante: premi 'Carica Scontrini' per inserirla")
+            return False
+        try:
+            self.receipt_analysis_chain = ReceiptAnalysisChain(self, self.openai_api_key)
+            return True
+        except Exception as e:
+            self.handle_error(f"Impossibile inizializzare l'analisi: {str(e)}")
+            return False
+
+    def log_action(self, message: str, level: str = "info"):
         """Logga un'azione nella finestra dei log."""
-        print(f"Logging message: {message}")
-        self.log_widget.log(message)
+        print(f"[{level}] {message}")
+        self.log_widget.log(message, level)
 
     def setup_ui(self):
         central_widget = QWidget()
@@ -130,6 +196,7 @@ class ReceiptProcessor(QMainWindow):
 
         # Status Label
         self.status_label = QLabel("Pronto")
+        self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
         # Tabella risultati
@@ -137,30 +204,34 @@ class ReceiptProcessor(QMainWindow):
         self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels([
             "Data", "Importo", "Valuta",
-            "Importo (EUR)", "Descrizione","Categoria","Sottocategoria",
+            "Importo (EUR)", "Descrizione", "Categoria", "Sottocategoria",
             "File"
         ])
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.table)
+
         # Widget per i log degli agenti
         self.log_widget = ConsoleWidget()
-        #self.log_widget.setReadOnly(True)
-
-
-
         layout.addWidget(self.log_widget)
-        # Pulsante esportazione
+
+        buttons = QHBoxLayout()
         self.export_button = QPushButton("Esporta PDF")
         self.export_button.setMinimumHeight(40)
         self.export_button.clicked.connect(self.export_to_pdf)
-        layout.addWidget(self.export_button)
+        buttons.addWidget(self.export_button)
 
-        # Pulsante aggiorna Excel
         self.excel_button = QPushButton("Aggiorna Excel")
         self.excel_button.setMinimumHeight(40)
         self.excel_button.clicked.connect(self.save_to_excel)
-        layout.addWidget(self.excel_button)
+        buttons.addWidget(self.excel_button)
+
+        self.folder_button = QPushButton("Apri cartella dati")
+        self.folder_button.setMinimumHeight(40)
+        self.folder_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(DATA_DIR)))
+        buttons.addWidget(self.folder_button)
+        layout.addLayout(buttons)
 
         # --- Sezione "Chiedi ai tuoi scontrini" (RAG) ---
         self.rag_question = QLineEdit()
@@ -173,9 +244,14 @@ class ReceiptProcessor(QMainWindow):
         self.rag_ask_button.setMinimumHeight(40)
         self.rag_ask_button.clicked.connect(self.ask_receipts)
 
+        self.rag_backfill_button = QPushButton("Indicizza archivio")
+        self.rag_backfill_button.setMinimumHeight(40)
+        self.rag_backfill_button.clicked.connect(self.backfill_rag_index)
+
         rag_row = QHBoxLayout()
         rag_row.addWidget(self.rag_question)
         rag_row.addWidget(self.rag_ask_button)
+        rag_row.addWidget(self.rag_backfill_button)
         layout.addLayout(rag_row)
 
         self.rag_answer = QTextEdit()
@@ -184,74 +260,72 @@ class ReceiptProcessor(QMainWindow):
         self.rag_answer.setMaximumHeight(160)
         layout.addWidget(self.rag_answer)
 
-        self.rag_backfill_button = QPushButton("Indicizza archivio")
-        self.rag_backfill_button.setMinimumHeight(40)
-        self.rag_backfill_button.clicked.connect(self.backfill_rag_index)
-        layout.addWidget(self.rag_backfill_button)
+        if not rag_available():
+            for w in (self.rag_question, self.rag_ask_button, self.rag_backfill_button):
+                w.setEnabled(False)
+            self.rag_answer.setPlaceholderText(
+                "Ricerca negli scontrini non disponibile in questa versione: "
+                "esegui da sorgente con 'pip install -r requirements-rag.txt'."
+            )
 
+    # -------------------------------------------------------------- analisi
     def analyze_expenses(self):
         """Analisi completa delle spese usando ExpenseAnalysisAgent."""
         try:
-            report_dir = os.path.join(os.getcwd(), "Reports")
-            excel_file_path = os.path.join(report_dir, "pagamenti.xlsx")
-
-            # Crea e utilizza l'agente di analisi delle spese
-            expense_agent = ExpenseAnalysisAgent(excel_file_path)
-
-            # Ottieni l'analisi delle spese
+            expense_agent = ExpenseAnalysisAgent(EXCEL_PATH)
             analysis_result = expense_agent.analyze_expenses()
 
-            # Aggiorna l'interfaccia con i risultati
             self.status_label.setText(analysis_result)
             self.log_action(f"Analisi spese completata: {analysis_result}")
 
-            # Aggiorna il widget di log con informazioni dettagliate
-            if os.path.exists(excel_file_path):
-                df = pd.read_excel(excel_file_path)
+            if os.path.exists(EXCEL_PATH):
+                df = pd.read_excel(EXCEL_PATH)
                 total_spent = df['Importo (EUR)'].sum()
-                num_transactions = len(df)
                 self.log_action(f"Totale spese: {total_spent:.2f} EUR")
-                self.log_action(f"Numero totale transazioni: {num_transactions}")
+                self.log_action(f"Numero totale transazioni: {len(df)}")
 
         except Exception as e:
             self.handle_error(f"Errore nell'analisi delle spese: {str(e)}")
 
-    def process_and_move_file(self, original_path: str) -> str:
+    def _unique_archive_path(self, ext: str) -> str:
+        date_str = time.strftime('%Y%m%d_%H%M%S')
+        candidate = os.path.join(WATCH_DIR, f"Scontrino_{date_str}{ext}")
+        n = 1
+        while os.path.exists(candidate):
+            candidate = os.path.join(WATCH_DIR, f"Scontrino_{date_str}_{n}{ext}")
+            n += 1
+        return candidate
+
+    def process_and_move_file(self, original_path: str):
         """
-        Processa il file, controlla duplicati e ottimizza l'immagine.
+        Controlla duplicati, ottimizza l'immagine e la archivia in WATCH_DIR.
+        Ritorna (percorso_archiviato, hash) oppure (None, None) se duplicato/errore.
         """
         try:
-            # Controlla se è un duplicato usando FileAgent
+            file_hash = self.file_agent.file_hash(original_path)
             if self.file_agent.is_duplicate(original_path):
-                self.log_action(f"File duplicato rilevato: {original_path}")
-                return None
+                self.log_action(f"File duplicato ignorato: {os.path.basename(original_path)}", "warning")
+                return None, None
 
-            # Ottimizza l'immagine usando OCRAgent
             optimized_path = self.ocr_agent.optimize_image(original_path)
-            self.log_action(f"Immagine ottimizzata: {optimized_path}")
+            if optimized_path != original_path:
+                self.log_action(f"Immagine ottimizzata: {os.path.basename(original_path)}")
 
-            # Ottieni la data di creazione del file
-            creation_time = os.path.getctime(optimized_path)
-            date_str = time.strftime('%Y%m%d_%H%M%S', time.localtime(creation_time))
-
-            # Crea il nuovo nome file
-            file_ext = os.path.splitext(optimized_path)[1].lower()
-            new_filename = f"Scontrino_{date_str}{file_ext}"
-            new_path = os.path.join(WATCH_DIR, new_filename)
-
-            # Sposta il file
-            import shutil
+            ext = os.path.splitext(optimized_path)[1].lower() or ".jpg"
+            new_path = self._unique_archive_path(ext)
             shutil.copy2(optimized_path, new_path)
 
-            # Pulisci i file temporanei se necessario
             if optimized_path != original_path:
-                os.remove(optimized_path)
+                try:
+                    os.remove(optimized_path)
+                except OSError:
+                    pass
 
-            return new_path
+            return new_path, file_hash
 
         except Exception as e:
             self.handle_error(f"Errore nel processamento del file: {str(e)}")
-            return original_path
+            return None, None
 
     def update_table(self):
         try:
@@ -260,7 +334,7 @@ class ReceiptProcessor(QMainWindow):
                 self.table.setItem(row, 0, QTableWidgetItem(str(item["Data"])))
                 self.table.setItem(row, 1, QTableWidgetItem(f"{float(item['Importo']):.3f}"))
                 self.table.setItem(row, 2, QTableWidgetItem(item["Valuta"]))
-                self.table.setItem(row, 3, QTableWidgetItem(f"{float(item['Importo (EUR)']):.3f}"))
+                self.table.setItem(row, 3, QTableWidgetItem(f"{float(item['Importo (EUR)']):.2f}"))
                 self.table.setItem(row, 4, QTableWidgetItem(item["Descrizione"]))
                 self.table.setItem(row, 5, QTableWidgetItem(item["Categoria"]))
                 self.table.setItem(row, 6, QTableWidgetItem(item["Sottocategoria"]))
@@ -269,97 +343,131 @@ class ReceiptProcessor(QMainWindow):
         except Exception as e:
             self.handle_error(f"Errore nell'aggiornamento della tabella: {str(e)}")
 
+    normalize_currency = staticmethod(normalize_currency)
+
     def convert_to_eur(self, amount: float, currency: str = "OMR") -> float:
-        """Converte l'importo in EUR usando tassi di conversione predefiniti."""
+        """Conversione di riserva con tassi statici (se il worker non ha convertito)."""
         try:
-            # Mappa dei tassi di conversione (da aggiornare periodicamente)
-            conversion_rates = {
-                "OMR": 2.42,  # 1 OMR = 2.42 EUR
-                "RO": 2.42,  # RO è un alias per OMR
-                "AED": 0.25,  # 1 AED = 0.25 EUR
-                "USD": 0.92,  # 1 USD = 0.92 EUR
-            }
-
-            # Standardizza il codice valuta
-            currency = currency.upper().replace("RIAL", "OMR")
-
-            # Ottieni il tasso di conversione
-            rate = conversion_rates.get(currency, 1)  # Default a 1 se valuta non trovata
-
-            # Assicurati che amount sia un float
+            currency = self.normalize_currency(currency)
             amount = float(str(amount).replace(',', '.')) if isinstance(amount, str) else float(amount)
-
-            converted = amount * rate
-            return round(converted, 3)
+            rate = STATIC_EUR_RATES.get(currency)
+            if rate is None:
+                self.log_action(f"Nessun tasso disponibile per {currency}: importo EUR non convertito", "warning")
+                rate = 1.0
+            return round(amount * rate, 2)
 
         except Exception as e:
             self.handle_error(f"Errore nella conversione valuta: {str(e)}")
-            return 0.000  # Ritorna zero in caso di errore
+            return 0.0
 
+    # ---------------------------------------------------------- caricamento
     def load_receipts(self):
-        """Gestisce il caricamento degli scontrini con controllo duplicati e ottimizzazione."""
+        """Selezione manuale delle immagini da analizzare."""
+        if not self._ensure_analysis_chain():
+            return
+
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "Seleziona Scontrini",
             os.path.expanduser("~"),
-            "Immagini (*.png *.jpg *.jpeg);;Tutti i file (*.*)"
+            "Immagini (*.png *.jpg *.jpeg *.webp *.heic *.heif);;Tutti i file (*.*)"
         )
+        for file_path in files:
+            self.process_file(file_path)
 
-        if not files:
+    @pyqtSlot(str)
+    def on_file_detected(self, path: str):
+        """Nuovo file nella cartella monitorata: attendi che la copia sia completa."""
+        self.log_action(f"Nuovo file rilevato: {os.path.basename(path)}")
+        QTimer.singleShot(1500, lambda: self._process_inbox_file(path))
+
+    def _process_inbox_file(self, path: str):
+        if not os.path.exists(path):
             return
+        if self.process_file(path):
+            try:
+                os.remove(path)  # l'originale è stato archiviato in WATCH_DIR
+            except OSError:
+                pass
+
+    def process_file(self, file_path: str) -> bool:
+        """Archivia il file e avvia l'analisi in un thread separato."""
+        if os.path.splitext(file_path)[1].lower() not in IMAGE_EXTENSIONS:
+            self.log_action(f"Formato non supportato: {os.path.basename(file_path)}", "warning")
+            return False
+        if not self._ensure_analysis_chain():
+            return False
+
+        processed_path, file_hash = self.process_and_move_file(file_path)
+        if processed_path is None:
+            return False
 
         self.status_label.setText("Elaborazione in corso...")
+        worker = ProcessingWorker(self, api_key=self.openai_api_key,
+                                  currency_manager=self.currency_conversion_manager)
+        worker.setup(processed_path, self.receipt_analysis_chain)
 
-        for file_path in files:
-            # Processa e sposta il file
-            processed_path = self.process_and_move_file(file_path)
-            if processed_path is None:
-                continue  # Salta i duplicati
+        worker.finished.connect(lambda data, fp=processed_path: self.handle_results(data, fp))
+        worker.error.connect(self.handle_error)
+        worker.error.connect(lambda _msg, h=file_hash: self.file_agent.forget(h))
+        worker.progress.connect(self.status_label.setText)
+        worker.log_message.connect(self.log_action)
+        worker.category_requested.connect(lambda name, w=worker: self.ask_category(w, name))
+        # QThread.finished (fine del thread) per rimuovere il riferimento
+        QThreadFinished = super(ProcessingWorker, worker).finished
+        QThreadFinished.connect(lambda w=worker: self._cleanup_worker(w))
 
-            # Crea e configura il worker per l'analisi
-            worker = ProcessingWorker(self)
-            worker.setup(processed_path, self.receipt_analysis_chain)
+        self.current_workers.append(worker)
+        worker.start()
+        return True
 
-            worker.finished.connect(lambda data, fp=processed_path: self.handle_results(data, fp))
-            worker.error.connect(self.handle_error)
-            worker.progress.connect(lambda msg: self.status_label.setText(msg))
-            worker.log_message.connect(self.log_action)
+    def _cleanup_worker(self, worker):
+        if worker in self.current_workers:
+            self.current_workers.remove(worker)
+        worker.deleteLater()
+        if not self.current_workers and self.status_label.text().startswith("Analisi"):
+            self.status_label.setText("Pronto")
 
-            worker.start()
+    def ask_category(self, worker, file_name: str):
+        """Mostra il dialogo per la categoria manuale (thread GUI)."""
+        category, ok = QInputDialog.getText(
+            self,
+            "Inserisci Categoria",
+            f"Non è stato possibile identificare la categoria di '{file_name}'.\nInseriscila manualmente:"
+        )
+        worker.provide_category(category.strip() if ok and category.strip() else None)
 
     def handle_results(self, data: dict, file_path: str):
         try:
             if isinstance(data, str):
                 data = json.loads(data)
 
-            # Estrazione dati base
             raw_date = data.get("data") or data.get("date", "N/A")
             formatted_date = self.date_formatter.format_date(raw_date)
-            valuta = data.get("valuta", "").upper().replace("RO", "OMR")
+            valuta = self.normalize_currency(data.get("valuta", ""))
 
-            # Gestione importi
             try:
                 importo = float(str(data.get("importo", 0)).replace(',', '.'))
-                importo_eur = self.convert_to_eur(importo, valuta)
             except (ValueError, TypeError):
-                importo = 0.000
-                importo_eur = 0.000
+                importo = 0.0
 
-            # Gestione esercente e luogo
-            esercente = data.get("esercente", "")
-            luogo = data.get("luogo", "")
+            if data.get("importo_eur") is not None:
+                importo_eur = float(data["importo_eur"])
+            else:
+                importo_eur = self.convert_to_eur(importo, valuta)
+
+            esercente = data.get("esercente", "") or ""
+            luogo = data.get("luogo", "") or ""
             descrizione = f"{esercente} - {luogo}".strip(" -")
 
-            # Estrazione categoria e sottocategoria
             categoria = "Altro"
             sottocategoria = ""
-            if "categorization" in data and isinstance(data["categorization"], dict):
+            if isinstance(data.get("categorization"), dict):
                 cat_data = data["categorization"].get("categoria", {})
                 if isinstance(cat_data, dict):
-                    categoria = cat_data.get("categoria", "Altro")
-                    sottocategoria = cat_data.get("sottocategoria", "")
+                    categoria = cat_data.get("categoria", "Altro") or "Altro"
+                    sottocategoria = cat_data.get("sottocategoria", "") or ""
 
-            # Preparazione dati riga
             row_data = {
                 "Data": formatted_date,
                 "Importo": importo,
@@ -380,115 +488,47 @@ class ReceiptProcessor(QMainWindow):
         except Exception as e:
             self.handle_error(f"Errore nell'elaborazione dei risultati: {str(e)}")
 
-
-
     def handle_error(self, error_msg: str):
         self.status_label.setText(f"Errore: {error_msg}")
-        print(f"Errore: {error_msg}")
+        self.log_action(error_msg, "error")
 
-    def save_to_excel(self):
-        try:
-            reports_dir = os.path.join(os.getcwd(), "Reports")
-            os.makedirs(reports_dir, exist_ok=True)
-            excel_path = os.path.join(reports_dir, EXCEL_FILE)
-
-            formatted_data = []
-            for item in self.data:
-                try:
-                    importo_originale = float(str(item['Importo']).replace(',', '.'))
-                    importo_eur = float(str(item['Importo (EUR)']).replace(',', '.'))
-                except ValueError as e:
-                    self.logger.log_action(f"Errore conversione importo: {str(e)}")
-                    importo_originale = 0.0
-                    importo_eur = 0.0
-
-
-
-                formatted_item = {
-                    'Data': item['Data'],
-                    'Importo Originale': importo_originale,
-                    'Valuta': item['Valuta'],
-                    'Importo (EUR)': importo_eur,
-                    'Descrizione': item.get('Descrizione', ''),
-                    'Categoria': item.get('Categoria', ''),
-                    'Sottocategoria': item.get('Sottocategoria', ''),
-
-                    'File': item['File']
-                }
-                formatted_data.append(formatted_item)
-
-            df = pd.DataFrame(formatted_data)
-
-            if os.path.exists(excel_path):
-                existing_df = pd.read_excel(excel_path)
-                existing_df['Importo Originale'] = pd.to_numeric(existing_df['Importo Originale'], errors='coerce')
-                existing_df['Importo (EUR)'] = pd.to_numeric(existing_df['Importo (EUR)'], errors='coerce')
-
-                combined_df = pd.concat([existing_df, df])
-                combined_df = combined_df.drop_duplicates(
-                    subset=['Data', 'Importo Originale', 'Descrizione','Categoria','Sottocategoria'],
-                    keep='last'
-                )
-                df = combined_df
-
-            writer = pd.ExcelWriter(excel_path, engine='xlsxwriter')
-            df.to_excel(writer, index=False, sheet_name='Scontrini')
-
-            workbook = writer.book
-            worksheet = writer.sheets['Scontrini']
-
-            # Formati
-            money_format = workbook.add_format({'num_format': '#,##0.00'})
-            date_format = workbook.add_format({'num_format': 'dd/mm/yyyy'})
-            percent_format = workbook.add_format({'num_format': '0.00%'})
-
-            # Colonne
-            worksheet.set_column('A:A', 15, date_format)  # Data
-            worksheet.set_column('B:B', 15, money_format)  # Importo Originale
-            worksheet.set_column('C:C', 10)  # Valuta
-            worksheet.set_column('D:D', 15, money_format)  # Importo (EUR)
-            worksheet.set_column('E:E', 40)  # Descrizione
-            worksheet.set_column('F:F', 20)  # Categoria
-            worksheet.set_column('G:G', 25)  # Sottocategoria
-            worksheet.set_column('H:H', 25)  # file
-
-
-            writer.close()
-            self.status_label.setText(f"Dati salvati in: {excel_path}")
-
-        except Exception as e:
-            self.status_label.setText(f"Errore nel salvataggio Excel: {str(e)}")
-            print(f"Errore nel salvataggio Excel: {str(e)}")
-            import traceback
-            traceback.print_exc()
-
+    # ------------------------------------------------------------------- RAG
     def _get_rag_service(self):
         """Crea il servizio RAG al primo utilizzo, riusando la chiave OpenAI."""
         if self.rag_service is None:
-            api_key = ProcessingWorker(self).api_key_openai
+            if not rag_available():
+                raise RuntimeError("libreria raganything non installata")
+            if not self.openai_api_key:
+                raise RuntimeError("API key OpenAI mancante")
             self.rag_service = RagReceiptService(
-                api_key=api_key,
+                api_key=self.openai_api_key,
                 storage_dir=RAG_STORAGE_DIR,
                 output_dir=RAG_OUTPUT_DIR,
-                logger=self.log_action,
+                logger=self.log_signal.emit,  # thread-safe: chiamato dai worker
             )
         return self.rag_service
 
-    def index_receipt_in_rag(self, row_data, image_path):
-        """Indicizza in background lo scontrino appena elaborato."""
-        try:
-            service = self._get_rag_service()
-        except Exception as e:
-            self.log_action(f"RAG non disponibile: {e}")
-            return
-        worker = RagIndexWorker(service, row_data=row_data, image_path=image_path)
-        worker.done.connect(self.log_action)
-        worker.error.connect(self.log_action)
+    def _start_rag_worker(self, worker):
+        # I worker RAG non ridefiniscono `finished`: è il QThread.finished (fine thread)
         worker.finished.connect(
             lambda w=worker: w in self._rag_workers and self._rag_workers.remove(w)
         )
         self._rag_workers.append(worker)
         worker.start()
+
+    def index_receipt_in_rag(self, row_data, image_path):
+        """Indicizza in background lo scontrino appena elaborato (se il RAG è disponibile)."""
+        if not rag_available():
+            return
+        try:
+            service = self._get_rag_service()
+        except Exception as e:
+            self.log_action(f"RAG non disponibile: {e}", "warning")
+            return
+        worker = RagIndexWorker(service, row_data=row_data, image_path=image_path)
+        worker.done.connect(self.log_action)
+        worker.error.connect(lambda msg: self.log_action(msg, "error"))
+        self._start_rag_worker(worker)
 
     def ask_receipts(self):
         """Esegue la domanda dell'utente sull'archivio scontrini."""
@@ -507,11 +547,7 @@ class ReceiptProcessor(QMainWindow):
         worker = RagQueryWorker(service, question)
         worker.answer.connect(self._on_rag_answer)
         worker.error.connect(self._on_rag_answer)
-        worker.finished.connect(
-            lambda w=worker: w in self._rag_workers and self._rag_workers.remove(w)
-        )
-        self._rag_workers.append(worker)
-        worker.start()
+        self._start_rag_worker(worker)
 
     def _on_rag_answer(self, text):
         self.rag_answer.setPlainText(text)
@@ -522,23 +558,104 @@ class ReceiptProcessor(QMainWindow):
         try:
             service = self._get_rag_service()
         except Exception as e:
-            self.log_action(f"RAG non disponibile: {e}")
+            self.log_action(f"RAG non disponibile: {e}", "warning")
             return
-        # Stesso percorso usato da save_to_excel: <cwd>/Reports/pagamenti.xlsx
-        excel_path = os.path.join(os.getcwd(), "Reports", EXCEL_FILE)
         self.log_action("Avvio indicizzazione archivio...")
         self.rag_backfill_button.setEnabled(False)
         worker = RagIndexWorker(
-            service, backfill=True, excel_path=excel_path, scontrini_dir=WATCH_DIR
+            service, backfill=True, excel_path=EXCEL_PATH, scontrini_dir=WATCH_DIR
         )
         worker.done.connect(self.log_action)
-        worker.error.connect(self.log_action)
+        worker.error.connect(lambda msg: self.log_action(msg, "error"))
         worker.finished.connect(lambda: self.rag_backfill_button.setEnabled(True))
-        worker.finished.connect(
-            lambda w=worker: w in self._rag_workers and self._rag_workers.remove(w)
-        )
-        self._rag_workers.append(worker)
-        worker.start()
+        self._start_rag_worker(worker)
+
+    # ---------------------------------------------------------------- export
+    def save_to_excel(self):
+        try:
+            os.makedirs(REPORTS_DIR, exist_ok=True)
+
+            formatted_data = []
+            for item in self.data:
+                try:
+                    importo_originale = float(str(item['Importo']).replace(',', '.'))
+                    importo_eur = float(str(item['Importo (EUR)']).replace(',', '.'))
+                except ValueError as e:
+                    self.log_action(f"Errore conversione importo: {str(e)}", "warning")
+                    importo_originale = 0.0
+                    importo_eur = 0.0
+
+                formatted_data.append({
+                    'Data': item['Data'],
+                    'Importo Originale': importo_originale,
+                    'Valuta': item['Valuta'],
+                    'Importo (EUR)': importo_eur,
+                    'Descrizione': item.get('Descrizione', ''),
+                    'Categoria': item.get('Categoria', ''),
+                    'Sottocategoria': item.get('Sottocategoria', ''),
+                    'File': item['File']
+                })
+
+            df = pd.DataFrame(formatted_data, columns=[
+                'Data', 'Importo Originale', 'Valuta', 'Importo (EUR)',
+                'Descrizione', 'Categoria', 'Sottocategoria', 'File'])
+
+            if os.path.exists(EXCEL_PATH):
+                existing_df = pd.read_excel(EXCEL_PATH)
+                existing_df['Importo Originale'] = pd.to_numeric(existing_df['Importo Originale'], errors='coerce')
+                existing_df['Importo (EUR)'] = pd.to_numeric(existing_df['Importo (EUR)'], errors='coerce')
+
+                combined_df = pd.concat([existing_df, df], ignore_index=True)
+                df = combined_df.drop_duplicates(
+                    subset=['Data', 'Importo Originale', 'Descrizione', 'Categoria', 'Sottocategoria'],
+                    keep='last'
+                )
+
+            with pd.ExcelWriter(EXCEL_PATH, engine='xlsxwriter') as writer:
+                df.to_excel(writer, index=False, sheet_name='Scontrini')
+                workbook = writer.book
+                worksheet = writer.sheets['Scontrini']
+
+                money_format = workbook.add_format({'num_format': '#,##0.00'})
+                worksheet.set_column('A:A', 15)               # Data
+                worksheet.set_column('B:B', 15, money_format)  # Importo Originale
+                worksheet.set_column('C:C', 10)               # Valuta
+                worksheet.set_column('D:D', 15, money_format)  # Importo (EUR)
+                worksheet.set_column('E:E', 40)               # Descrizione
+                worksheet.set_column('F:F', 20)               # Categoria
+                worksheet.set_column('G:G', 25)               # Sottocategoria
+                worksheet.set_column('H:H', 25)               # File
+
+            self.status_label.setText(f"Dati salvati in: {EXCEL_PATH}")
+
+        except PermissionError:
+            self.handle_error(f"Impossibile scrivere {EXCEL_PATH}: il file è aperto in Excel? Chiudilo e riprova.")
+        except Exception as e:
+            self.handle_error(f"Errore nel salvataggio Excel: {str(e)}")
+
+    def _font_paths(self):
+        """Trova i font NotoSans (inclusi nell'app) o li scarica nella cartella dati."""
+        regular, bold = "NotoSans-Regular.ttf", "NotoSans-Bold.ttf"
+        for folder in (FONTS_DIR, os.path.join(DATA_DIR, "fonts")):
+            r, b = os.path.join(folder, regular), os.path.join(folder, bold)
+            if os.path.exists(r) and os.path.exists(b):
+                return r, b
+
+        folder = os.path.join(DATA_DIR, "fonts")
+        os.makedirs(folder, exist_ok=True)
+        self.status_label.setText("Scaricamento font in corso...")
+        import urllib.request
+        base = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSans/"
+        r, b = os.path.join(folder, regular), os.path.join(folder, bold)
+        urllib.request.urlretrieve(base + regular, r)
+        urllib.request.urlretrieve(base + bold, b)
+        return r, b
+
+    @staticmethod
+    def _arabic_font_paths():
+        r = os.path.join(FONTS_DIR, "NotoSansArabic-Regular.ttf")
+        b = os.path.join(FONTS_DIR, "NotoSansArabic-Bold.ttf")
+        return (r, b) if os.path.exists(r) and os.path.exists(b) else None
 
     def export_to_pdf(self):
         """Esporta i dati in PDF con supporto Unicode usando FPDF2."""
@@ -546,22 +663,33 @@ class ReceiptProcessor(QMainWindow):
         import arabic_reshaper
         from bidi.algorithm import get_display
 
+        def process_text(text):
+            try:
+                return get_display(arabic_reshaper.reshape(str(text)))
+            except Exception:
+                return str(text)
+
         class PDF(FPDF):
-            def __init__(self):
+            def __init__(self, font_regular, font_bold, arabic_fonts=None):
                 super().__init__(orientation='L', unit='mm', format='A4')
+                # Larghezza utile A4 orizzontale: 297 - 2*10 = 277 mm
                 self.col_widths = {
-                    "Data": 25,
-                    "Importo": 25,
-                    "Valuta": 15,
-                    "EUR": 25,
-                    "Descrizione": 95,
+                    "Data": 22,
+                    "Importo": 22,
+                    "Valuta": 14,
+                    "EUR": 20,
+                    "Descrizione": 74,
                     "Categoria": 35,
-                    "Sottocategoria":35,
-                    "File": 50
+                    "Sottocategoria": 36,
+                    "File": 54
                 }
-                # Imposta il font predefinito
-                self.add_font("NotoSans", fname="fonts/NotoSans-Regular.ttf")
-                self.add_font("NotoSans", fname="fonts/NotoSans-Bold.ttf", style="B")
+                self.add_font("NotoSans", fname=font_regular)
+                self.add_font("NotoSans", fname=font_bold, style="B")
+                if arabic_fonts:
+                    # Font di riserva per i caratteri arabi (scontrini Medio Oriente)
+                    self.add_font("NotoSansArabic", fname=arabic_fonts[0])
+                    self.add_font("NotoSansArabic", fname=arabic_fonts[1], style="B")
+                    self.set_fallback_fonts(["NotoSansArabic"])
                 self.set_auto_page_break(auto=True, margin=15)
 
             def header(self):
@@ -572,14 +700,13 @@ class ReceiptProcessor(QMainWindow):
                 self.cell(0, 5, f"Generato il: {time.strftime('%d/%m/%Y %H:%M:%S')}", align="R")
                 self.ln(10)
 
-                # Intestazione tabella
-                self.set_font("NotoSans", "B", 10)
+                self.set_font("NotoSans", "B", 9)
                 self.set_fill_color(230, 230, 230)
                 x_pos = 10
+                y = self.get_y()
                 for header, width in self.col_widths.items():
-                    self.rect(x_pos, self.get_y(), width, 8, "DF")
-                    self.set_xy(x_pos, self.get_y())
-                    self.cell(width, 8, header, align="C")
+                    self.set_xy(x_pos, y)
+                    self.cell(width, 8, header, border=1, align="C", fill=True)
                     x_pos += width
                 self.ln(8)
 
@@ -589,199 +716,169 @@ class ReceiptProcessor(QMainWindow):
                 self.cell(0, 10, f'Pagina {self.page_no()}', align="C")
 
             def add_row(self, data):
-                self.set_font("NotoSans", size=9)
-
-                # Calcola l'altezza necessaria
-                max_height = 6
-                desc_lines = []
-
-                def process_text(text):
-                    try:
-                        text = arabic_reshaper.reshape(str(text))
-                        text = get_display(text)
-                        return text
-                    except:
-                        return str(text)
-
-                # Prepara il testo della descrizione
-                if "Descrizione" in data:
-                    desc_text = process_text(data["Descrizione"])
-                    desc_lines = self.multi_cell_planning(desc_text,
-                                                          self.col_widths["Descrizione"] - 2)
-                    max_height = max(len(desc_lines) * 6, max_height)
-
-                # Stampa le celle
-                x_start = 10
-                y_start = self.get_y()
-                cell_height = max_height
-
+                self.set_font("NotoSans", size=8)
+                line_h = 5
+                wrapped = {}
+                n_lines = 1
                 for key, width in self.col_widths.items():
-                    self.set_xy(x_start, y_start)
-                    content = str(data.get(key, ""))
-
-                    if key in ["Descrizione", "File"]:
-                        content = process_text(content)
-                        lines = self.multi_cell_planning(content, width - 2)
-                        for i, line in enumerate(lines):
-                            self.set_xy(x_start, y_start + (i * 6))
-                            self.cell(width, 6, line, border=1, align="L")
+                    text = process_text(data.get(key, ""))
+                    if key in ("Descrizione", "Categoria", "Sottocategoria", "File"):
+                        lines = self.wrap_text(text, width - 2)
                     else:
-                        self.cell(width, cell_height, process_text(content),
-                                  border=1, align="C")
-                    x_start += width
+                        lines = [text]
+                    wrapped[key] = lines
+                    n_lines = max(n_lines, len(lines))
+                row_h = n_lines * line_h
 
-                self.ln(cell_height)
+                if self.get_y() + row_h > self.h - 20:
+                    self.add_page()
 
-            def multi_cell_planning(self, text, width):
-                lines = []
-                running_line = ""
-                words = text.split()
+                x = 10
+                y = self.get_y()
+                for key, width in self.col_widths.items():
+                    self.rect(x, y, width, row_h)
+                    for i, line in enumerate(wrapped[key]):
+                        self.set_xy(x, y + i * line_h)
+                        align = "L" if len(wrapped[key]) > 1 or key == "Descrizione" else "C"
+                        self.cell(width, line_h, line, align=align)
+                    x += width
+                self.set_xy(10, y + row_h)
 
-                for word in words:
-                    test_line = f"{running_line} {word}".strip()
-                    if self.get_string_width(test_line) <= width:
-                        running_line = test_line
+            def wrap_text(self, text, width):
+                lines, current = [], ""
+                for word in str(text).split():
+                    # Spezza parole più lunghe della colonna (es. nomi file)
+                    while self.get_string_width(word) > width:
+                        cut = len(word)
+                        while cut > 1 and self.get_string_width(word[:cut]) > width:
+                            cut -= 1
+                        if current:
+                            lines.append(current)
+                            current = ""
+                        lines.append(word[:cut])
+                        word = word[cut:]
+                    test = f"{current} {word}".strip()
+                    if self.get_string_width(test) <= width:
+                        current = test
                     else:
-                        if running_line:
-                            lines.append(running_line)
-                        running_line = word
-
-                if running_line:
-                    lines.append(running_line)
-
-                return lines if lines else [text]
+                        if current:
+                            lines.append(current)
+                        current = word
+                if current:
+                    lines.append(current)
+                return lines or [""]
 
         try:
-            # Verifica se la cartella fonts esiste, altrimenti creala
-            if not os.path.exists('fonts'):
-                os.makedirs('fonts')
+            font_regular, font_bold = self._font_paths()
 
-            # Verifica se il font è presente, altrimenti scaricalo
-            font_path = "fonts/NotoSans-Regular.ttf"
-            bold_font_path = "fonts/NotoSans-Bold.ttf"
+            rows = self.prepare_data(self.read_excel_data())
+            if not rows:
+                self.status_label.setText("Nessun dato da esportare: carica prima degli scontrini.")
+                return
 
-            if not (os.path.exists(font_path) and os.path.exists(bold_font_path)):
-                self.status_label.setText("Scaricamento font in corso...")
-                import urllib.request
-
-                # URLs per i font Noto Sans (questi sono esempi, usa URLs corrette)
-                font_url = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf"
-                bold_font_url = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSans/NotoSans-Bold.ttf"
-
-                urllib.request.urlretrieve(font_url, font_path)
-                urllib.request.urlretrieve(bold_font_url, bold_font_path)
-
-                self.status_label.setText("Font scaricati con successo")
-
-            # Leggi i dati e prepara il PDF
-            data = self.read_excel_data()
-            self.data = self.prepare_data(data)
-
-            pdf = PDF()
+            pdf = PDF(font_regular, font_bold, self._arabic_font_paths())
             pdf.add_page()
 
-            # Aggiungi le righe
-            for item in self.data:
-                if pdf.get_y() > 180:
-                    pdf.add_page()
-
-                row_data = {
+            for item in rows:
+                pdf.add_row({
                     "Data": str(item.get("Data", "")),
                     "Importo": f"{float(item.get('Importo Originale', 0)):.3f}",
                     "Valuta": str(item.get("Valuta", "")),
                     "EUR": f"{float(item.get('Importo (EUR)', 0)):.2f}",
                     "Descrizione": str(item.get("Descrizione", "")),
                     "Categoria": str(item.get("Categoria", "Non specificata")),
+                    "Sottocategoria": str(item.get("Sottocategoria", "")),
                     "File": str(item.get("File", ""))
-                }
-                pdf.add_row(row_data)
+                })
 
-            # Aggiungi riepilogo
+            # Riepilogo
             pdf.add_page()
             pdf.set_font("NotoSans", "B", 12)
             pdf.cell(0, 10, "Riepilogo", align="L")
             pdf.ln()
 
-            total_eur = sum(float(item.get("Importo (EUR)", 0)) for item in self.data)
+            total_eur = sum(float(item.get("Importo (EUR)", 0)) for item in rows)
             pdf.set_font("NotoSans", size=10)
             pdf.cell(0, 8, f"Totale spese: {total_eur:.2f} EUR", align="L")
             pdf.ln()
-            pdf.cell(0, 8, f"Numero scontrini elaborati: {len(self.data)}", align="L")
-            pdf.ln()
+            pdf.cell(0, 8, f"Numero scontrini elaborati: {len(rows)}", align="L")
+            pdf.ln(12)
 
-            # Salva il PDF
-            timestamp = time.strftime("%Y%m%d_%H%M%S")
-            pdf_filename = f"report_scontrini_{timestamp}.pdf"
-            pdf_path = os.path.join("Reports", pdf_filename)
+            by_cat = {}
+            for item in rows:
+                cat = item.get("Categoria") or "Non specificata"
+                by_cat[cat] = by_cat.get(cat, 0.0) + float(item.get("Importo (EUR)", 0))
+            pdf.set_font("NotoSans", "B", 11)
+            pdf.cell(0, 8, "Spese per categoria", align="L")
+            pdf.ln()
+            pdf.set_font("NotoSans", size=10)
+            for cat, tot in sorted(by_cat.items(), key=lambda kv: -kv[1]):
+                pdf.cell(0, 7, f"{process_text(cat)}: {tot:.2f} EUR", align="L")
+                pdf.ln()
+
+            os.makedirs(REPORTS_DIR, exist_ok=True)
+            pdf_filename = f"report_scontrini_{time.strftime('%Y%m%d_%H%M%S')}.pdf"
+            pdf_path = os.path.join(REPORTS_DIR, pdf_filename)
             pdf.output(pdf_path)
 
-            self.status_label.setText(f"PDF esportato con successo: {pdf_filename}")
+            self.status_label.setText(f"PDF esportato: {pdf_path}")
+            self.log_action(f"PDF esportato: {pdf_path}")
 
         except Exception as e:
-            self.status_label.setText(f"Errore nell'esportazione PDF: {str(e)}")
-            print(f"Errore nell'esportazione PDF: {str(e)}")
-            import traceback
-            traceback.print_exc()
+            self.handle_error(f"Errore nell'esportazione PDF: {str(e)}")
 
     def read_excel_data(self):
         try:
-            # Costruisci il percorso assoluto al file Excel
-            report_dir = os.path.join(os.getcwd(), "Reports")
-            excel_file_path = os.path.join(report_dir, "pagamenti.xlsx")
-
-            # Leggi i dati dall'Excel
-            df = pd.read_excel(excel_file_path)
-
-            # Rimuove gli spazi dai nomi delle colonne
+            if not os.path.exists(EXCEL_PATH):
+                return []
+            df = pd.read_excel(EXCEL_PATH)
             df.columns = df.columns.str.strip()
-
-            # Gestisce valori nulli riempiendoli con stringa vuota
-            df.fillna("", inplace=True)
-
-            # Converti il DataFrame in una lista di dizionari
+            df = df.astype(object).fillna("")
             return df.to_dict(orient="records")
         except Exception as e:
-            print(f"Errore nella lettura del file Excel: {str(e)}")
+            self.log_action(f"Errore nella lettura del file Excel: {str(e)}", "error")
             return []
 
     def prepare_data(self, data):
         prepared_data = []
         for item in data:
             try:
-                # Formatta la data
-                date_str = self.date_formatter.format_date(item.get("Data", ""))
-
-                # Assicurati che tutti i campi necessari esistano
-                prepared_item = {
-                    "Data": date_str,
-                    "Importo Originale": float(item.get("Importo Originale", 0)),
+                prepared_data.append({
+                    "Data": self.date_formatter.format_date(item.get("Data", "")),
+                    "Importo Originale": float(item.get("Importo Originale") or 0),
                     "Valuta": str(item.get("Valuta", "")),
-                    "Importo (EUR)": float(item.get("Importo (EUR)", 0)),
+                    "Importo (EUR)": float(item.get("Importo (EUR)") or 0),
                     "Descrizione": str(item.get("Descrizione", "")),
-                    "Categoria": str(item.get("Categoria", "Non specificata")),
+                    "Categoria": str(item.get("Categoria") or "Non specificata"),
+                    "Sottocategoria": str(item.get("Sottocategoria", "")),
                     "File": str(item.get("File", "")),
-                    "Percorso Completo": str(item.get("Percorso Completo", ""))
-                }
-                prepared_data.append(prepared_item)
+                })
             except Exception as e:
-                print(f"Errore nella preparazione dei dati per la riga: {item}")
-                print(f"Errore specifico: {str(e)}")
+                self.log_action(f"Riga ignorata nel report ({item}): {str(e)}", "warning")
         return prepared_data
 
+    # ------------------------------------------------------------- watcher
     def start_watching(self):
-        self.observer = Observer()
-        handler = ReceiptWatcher(self)
-        self.observer.schedule(handler, WATCH_DIR, recursive=False)
-        self.observer.start()
+        try:
+            self.observer = Observer()
+            self.observer.schedule(ReceiptWatcher(self), INBOX_DIR, recursive=False)
+            self.observer.daemon = True
+            self.observer.start()
+        except Exception as e:
+            self.observer = None
+            self.log_action(f"Monitoraggio cartella non disponibile: {str(e)}", "warning")
 
     def closeEvent(self, event):
-        """Handle cleanup when closing the window."""
+        """Chiusura pulita: ferma il watcher e i worker."""
         try:
-            self.observer.stop()
-            self.observer.join()
-            for worker in self.current_workers:
-                worker.wait()
-        except:
+            if self.observer is not None:
+                self.observer.stop()
+                self.observer.join(timeout=3)
+            for worker in list(self.current_workers):
+                worker.provide_category(None)  # sblocca eventuali attese
+                worker.wait(10000)
+            for worker in list(self._rag_workers):
+                worker.wait(10000)
+        except Exception:
             pass
         super().closeEvent(event)
-

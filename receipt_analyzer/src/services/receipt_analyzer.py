@@ -5,9 +5,9 @@ Automatically generated file from migration script.
 import json
 import re
 from typing import Dict, Any
-from PyQt5.QtWidgets import QInputDialog
-from aiohttp import ClientSession
-from receipt_analyzer.src.workers.processing import ProcessingWorker
+from aiohttp import ClientSession, ClientTimeout
+
+USER_AGENT = "AnalizzatoreScontrini/1.0"
 
 class ReceiptAnalysisChain:
     """
@@ -20,11 +20,10 @@ class ReceiptAnalysisChain:
             Il modello, passa attraverso l'LLM e analizza il risultato in formati strutturati.
     """
 
-    def __init__(self, processor):
+    def __init__(self, processor, api_key: str):
 
         self.logger = processor.log_signal.emit
-        
-        api_openai = ProcessingWorker().load_or_get_api_key(self)
+        api_openai = api_key
 
         from langchain_openai import ChatOpenAI
         from langchain_core.prompts import ChatPromptTemplate
@@ -126,7 +125,8 @@ class ReceiptAnalysisChain:
             return "Generico"
 
         try:
-            async with ClientSession() as session:
+            async with ClientSession(timeout=ClientTimeout(total=10),
+                                     headers={"User-Agent": USER_AGENT}) as session:
                 url = f"https://nominatim.openstreetmap.org/search"
                 params = {
                     "format": "json",
@@ -234,19 +234,15 @@ class ReceiptAnalysisChain:
 
     def ask_user_for_category(self, parent_widget=None) -> str:
         """
-        Richiede input utente con validazione.
+        Richiede input utente. Il dialogo viene mostrato dal thread GUI:
+        il worker espone ask_user_for_category() che attende la risposta.
         """
         try:
-            if parent_widget is None:
+            ask = getattr(parent_widget, "ask_user_for_category", None)
+            if not callable(ask):
                 return "Generico"
-
-            category, ok = QInputDialog.getText(
-                parent_widget,
-                "Inserisci Categoria",
-                "Non è stato possibile identificare la categoria. Inseriscila manualmente:"
-            )
-
-            return category.strip() if ok and category.strip() else "Generico"
+            category = ask()
+            return category.strip() if category and category.strip() else "Generico"
 
         except Exception as e:
             self.logger(f"Error in ask_user_for_category: {str(e)}")
@@ -256,7 +252,7 @@ class ReceiptAnalysisChain:
         """Enhanced JSON cleaning with markdown code block handling"""
         try:
             # Remove markdown code blocks
-            cleaned = re.sub(r"```json\n|\n```", "", json_string).strip()
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", json_string.strip()).strip()
             # Parse and re-stringify to ensure valid JSON
             parsed = json.loads(cleaned)
             return json.dumps(parsed, ensure_ascii=False)

@@ -1,0 +1,122 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # per allegare l'exe alle release dei tag v*
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: receipt_analyzer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: receipt_analyzer/requirements.txt
+
+      - name: Installa dipendenze
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          RICEVUTE_DATA_DIR: ${{ runner.temp }}\test-data
+        run: python -m pytest -q
+
+      - name: Crea eseguibile
+        run: pyinstaller --noconfirm AnalizzatoreScontrini.spec
+
+      - name: Verifica che l'exe si avvii
+        shell: pwsh
+        env:
+          RICEVUTE_SELFTEST: "1"
+          RICEVUTE_SELFTEST_OUT: ${{ runner.temp }}\selftest.txt
+          RICEVUTE_DATA_DIR: ${{ runner.temp }}\selftest-data
+          QT_QPA_PLATFORM: offscreen
+          OPENAI_API_KEY: sk-selftest-fake-key-000000000000
+          EXCHANGE_RATE_API_KEY: "000000000000000000000000"
+        run: |
+          $p = Start-Process -FilePath "dist\AnalizzatoreScontrini.exe" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "Timeout: l'exe non si e' chiuso" }
+          Get-Content $env:RICEVUTE_SELFTEST_OUT
+          if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode)" }
+          if (-not (Select-String -Path $env:RICEVUTE_SELFTEST_OUT -Pattern "SELFTEST OK" -Quiet)) { throw "Selftest fallito" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnalizzatoreScontrini-windows
+          path: receipt_analyzer/dist/AnalizzatoreScontrini.exe
+
+      - name: Pubblica release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: receipt_analyzer/dist/AnalizzatoreScontrini.exe
+
+  macos:
+    runs-on: macos-latest  # Apple Silicon (arm64)
+    defaults:
+      run:
+        working-directory: receipt_analyzer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: receipt_analyzer/requirements.txt
+
+      - name: Installa dipendenze
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          RICEVUTE_DATA_DIR: ${{ runner.temp }}/test-data
+        run: python -m pytest -q
+
+      - name: Crea app
+        run: pyinstaller --noconfirm AnalizzatoreScontrini.spec
+
+      - name: Verifica che l'app si avvii
+        env:
+          RICEVUTE_SELFTEST: "1"
+          RICEVUTE_SELFTEST_OUT: ${{ runner.temp }}/selftest.txt
+          RICEVUTE_DATA_DIR: ${{ runner.temp }}/selftest-data
+          QT_QPA_PLATFORM: offscreen
+          OPENAI_API_KEY: sk-selftest-fake-key-000000000000
+          EXCHANGE_RATE_API_KEY: "000000000000000000000000"
+        run: |
+          timeout 240 dist/AnalizzatoreScontrini.app/Contents/MacOS/AnalizzatoreScontrini
+          cat "$RICEVUTE_SELFTEST_OUT"
+          grep -q "SELFTEST OK" "$RICEVUTE_SELFTEST_OUT"
+
+      - name: Comprimi app
+        run: ditto -c -k --keepParent dist/AnalizzatoreScontrini.app dist/AnalizzatoreScontrini-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnalizzatoreScontrini-macos
+          path: receipt_analyzer/dist/AnalizzatoreScontrini-macOS.zip
+
+      - name: Pubblica release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: receipt_analyzer/dist/AnalizzatoreScontrini-macOS.zip

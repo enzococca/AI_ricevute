@@ -13,7 +13,8 @@ class TestCurrencyConversionManager(unittest.TestCase):
     def setUp(self):
         self.mock_processor = Mock()
         self.mock_processor.log_action = Mock()
-        self.manager = CurrencyConversionManager(self.mock_processor)
+        self.manager = CurrencyConversionManager(self.mock_processor, exchange_api_key=None,
+                                                 fixer_api_key="test-fixer-key")
 
     def test_fallback_rates(self):
         """Test i tassi di conversione di fallback."""
@@ -58,18 +59,26 @@ class TestCurrencyConversionManager(unittest.TestCase):
         self.assertIsNone(rate)
         self.mock_processor.log_action.assert_called()
 
-    async def test_conversion_rate_caching(self):
-        """Test il caching dei tassi di conversione."""
-        # Prima chiamata
-        rate1 = await self.manager.get_conversion_rate('USD', 'EUR')
+    def test_conversion_rate_caching(self):
+        """Test il caching dei tassi di conversione (senza rete)."""
+        import asyncio
+        self.manager.sources = [Mock(return_value=(0.9, "Test")), Mock(return_value=(0.5, "Altro"))]
 
-        # Modifica il timestamp per simulare una cache valida
-        self.manager.last_update['USD_EUR'] = time.time()
+        rate1 = asyncio.run(self.manager.get_conversion_rate('USD', 'EUR'))
+        self.manager.sources[0].return_value = (0.1, "Cambiato")
+        rate2 = asyncio.run(self.manager.get_conversion_rate('USD', 'EUR'))
 
-        # Seconda chiamata - dovrebbe usare la cache
-        rate2 = await self.manager.get_conversion_rate('USD', 'EUR')
+        self.assertEqual(rate1["rate"], 0.9)
+        self.assertEqual(rate1, rate2)  # la seconda chiamata usa la cache
 
-        self.assertEqual(rate1, rate2)
+    def test_fixer_skipped_without_key(self):
+        manager = CurrencyConversionManager(self.mock_processor, exchange_api_key=None, fixer_api_key=None)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FIXER_API_KEY", None)
+            manager.fixer_api_key = None
+            with patch('requests.get') as mock_get:
+                self.assertIsNone(manager.try_fixer_io('USD', 'EUR'))
+                mock_get.assert_not_called()
 
     def test_convert_currency(self):
         """Test la conversione di valuta."""

@@ -1,0 +1,4 @@
+# Dipendenze opzionali per "Chiedi ai tuoi scontrini" (RAG-Anything + MinerU).
+# Pesanti (PyTorch): non incluse negli eseguibili Windows/macOS.
+-r requirements.txt
+raganything[all]

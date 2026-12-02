@@ -1,13 +1,28 @@
+# Chiavi e segreti
 api_key.txt
 exchange_api_key.txt
 exchange_api_key_.txt
-temp
-Reports/
+.env
+*secrets*
+
+# Dati personali (scontrini, report, indice RAG)
+receipt_analyzer/data/
+data/
 scontrini/
-AI_ricevute.py
-fonts/
+Reports/
+temp
+
+# Ambiente e build
+.venv/
+venv/
 __pycache__/
 *.pyc
-.venv/
-data/
-receipt_analyzer/data/
+.pytest_cache/
+build/
+dist/
+
+# Editor / tool locali
+.DS_Store
+.claude/
+
+AI_ricevute.py

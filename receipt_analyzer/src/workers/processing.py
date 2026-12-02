@@ -1,15 +1,27 @@
 """
-Automatically generated file from migration script.
+Worker (QThread) che analizza un singolo scontrino.
 """
 
 import os
 import json
 import asyncio
 import base64
+import threading
 from typing import Dict, Any, Optional, Tuple
+
 from PyQt5.QtCore import QThread, pyqtSignal
-from PyQt5.QtWidgets import QInputDialog, QMessageBox, QLineEdit
 import openai
+
+from ..utils.currency import normalize_currency
+
+_MIME_TYPES = {
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
+
+MANUAL_INPUT_TIMEOUT = 300  # secondi
 
 
 class ProcessingWorker(QThread):
@@ -17,55 +29,69 @@ class ProcessingWorker(QThread):
     error = pyqtSignal(str)
     progress = pyqtSignal(str)
     log_message = pyqtSignal(str)
+    # Chiede al thread GUI di mostrare il dialogo per la categoria manuale
+    category_requested = pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, api_key: Optional[str] = None, currency_manager=None):
         super().__init__(parent)
         self.image_path = None
         self.analysis_chain = None
-        self.api_key_openai = self.load_or_get_api_key(parent)
-        self.client = openai.OpenAI(api_key=self.api_key_openai)
+        self.api_key_openai = api_key
+        self.client = openai.OpenAI(api_key=api_key) if api_key else None
+        self._currency_manager = currency_manager
+        self._category_event = threading.Event()
+        self._manual_category = None
+
+    @property
+    def currency_manager(self):
+        if self._currency_manager is not None:
+            return self._currency_manager
+        parent = self.parent()
+        return getattr(parent, "currency_conversion_manager", None)
 
     def setup(self, image_path: str, analysis_chain) -> 'ProcessingWorker':
         self.image_path = image_path
         self.analysis_chain = analysis_chain
         return self
 
+    # ---- Input manuale della categoria (chiamato dal thread del worker) ----
+    def ask_user_for_category(self) -> str:
+        self._manual_category = None
+        self._category_event.clear()
+        self.category_requested.emit(os.path.basename(self.image_path or ""))
+        if not self._category_event.wait(MANUAL_INPUT_TIMEOUT):
+            return "Generico"
+        return self._manual_category or "Generico"
+
+    def provide_category(self, category: Optional[str]):
+        """Chiamato dal thread GUI con la risposta dell'utente."""
+        self._manual_category = category
+        self._category_event.set()
+
+    # ---- Pipeline ----
     async def process_chains(self, text_content: str) -> Dict[str, Any]:
         """Gestisce l'intero processo di analisi dello scontrino"""
         try:
-            # Analisi iniziale
             self.log_message.emit("1. Primo Step: Iniziando l'analisi con la catena principale...")
             analysis_result = await self.analysis_chain.analysis_chain.ainvoke({"text": text_content})
             analysis_data = self.parse_json_result(analysis_result)
-            self.log_message.emit(f"Questo è cio che è stato estratto: {json.dumps(analysis_data, ensure_ascii=False)}\n")
-            self.log_message.emit(f"Proviamo a Validare...\n")
+            self.log_message.emit(f"Questo è cio che è stato estratto: {json.dumps(analysis_data, ensure_ascii=False)}")
 
-            # Validazione
-            self.log_message.emit("\n2. Secondo Step: Validazione in corso...")
+            self.log_message.emit("2. Secondo Step: Validazione in corso...")
             validation_result = await self.analysis_chain.validation_chain.ainvoke(
                 {"json": json.dumps(analysis_data)}
             )
             validation_data = self.parse_json_result(validation_result)
-            #self.log_message.emit(f"Risultato validazione: {json.dumps(validation_data, ensure_ascii=False)}\n")
+            analysis_data = self.apply_corrections(analysis_data, validation_data)
 
-            self.log_message.emit(f"Procediamo a convertire la valuta...\n")
-
-            # Conversione valuta
-            self.log_message.emit("\n3. Terzo Step: Sto convertendo...")
+            self.log_message.emit("3. Terzo Step: Sto convertendo la valuta...")
             analysis_data = await self.handle_currency_conversion(analysis_data)
-            if analysis_data:
 
-
-                self.log_message.emit(f"Procediamo con la categorizzazione...\n")
-
-            # Categorizzazione
-            self.log_message.emit("\n4. Quarto step: Categorizzazione della spesa...")
+            self.log_message.emit("4. Quarto step: Categorizzazione della spesa...")
             categorization_result = await self.analysis_chain.categorize_with_intermediate_steps(
                 analysis_data,
                 self
             )
-            #self.log_message.emit(
-                #f"Risultato categorizzazione: {json.dumps(categorization_result, ensure_ascii=False)}")
 
             return {
                 **analysis_data,
@@ -76,6 +102,17 @@ class ProcessingWorker(QThread):
         except Exception as e:
             self.log_message.emit(f"Errore nel processo delle catene: {str(e)}")
             raise
+
+    @staticmethod
+    def apply_corrections(data: Dict[str, Any], validation: Dict[str, Any]) -> Dict[str, Any]:
+        """Applica le correzioni suggerite dalla validazione, se presenti."""
+        corrections = (validation or {}).get("correzioni") or {}
+        if isinstance(corrections, dict):
+            for field in ("data", "importo", "valuta"):
+                value = corrections.get(field)
+                if value not in (None, "", "null"):
+                    data[field] = value
+        return data
 
     def parse_json_result(self, result: str) -> Dict[str, Any]:
         """Gestisce il parsing del JSON con gestione errori migliorata"""
@@ -94,6 +131,8 @@ class ProcessingWorker(QThread):
         cleaned = text.strip()
         if cleaned.startswith("```json"):
             cleaned = cleaned[7:]
+        elif cleaned.startswith("```"):
+            cleaned = cleaned[3:]
         if cleaned.endswith("```"):
             cleaned = cleaned[:-3]
         return cleaned.strip()
@@ -115,40 +154,54 @@ class ProcessingWorker(QThread):
         if not ('valuta' in data and 'importo' in data):
             return data
 
-        currency = data['valuta']
-        amount = float(data['importo'])
+        currency = normalize_currency(data['valuta'])
+        data['valuta'] = currency
+        try:
+            amount = float(str(data['importo']).replace(',', '.'))
+        except (TypeError, ValueError):
+            self.log_message.emit(f"Importo non numerico: {data['importo']}")
+            return data
         self.log_message.emit(f"Valuta originale: {currency}, Importo: {amount}")
+
+        if currency == "EUR":
+            data['importo_eur'] = round(amount, 2)
+            return data
 
         try:
             rate, source = await self.get_conversion_rate(currency)
             if rate:
                 data['importo_eur'] = round(amount * rate, 2)
+                data['tasso_cambio'] = rate
+                data['fonte_cambio'] = source
                 self.log_message.emit(
                     f"Conversione: {amount} {currency} = {data['importo_eur']} EUR (Fonte: {source})"
                 )
             else:
-                data['importo_eur'] = amount
-                self.log_message.emit("Conversione non possibile, uso importo originale")
+                self.log_message.emit("Conversione non possibile da nessuna fonte")
 
         except Exception as e:
             self.log_message.emit(f"Errore conversione: {str(e)}")
-            data['importo_eur'] = amount
 
         return data
 
     async def get_conversion_rate(self, currency: str) -> Tuple[Optional[float], Optional[str]]:
         """Ottiene il tasso di conversione provando diversi servizi"""
+        manager = self.currency_manager
+        if manager is None:
+            return None, None
+
         services = [
-            (self.parent().currency_conversion_manager.try_exchangerate_api, "ExchangeRate API"),
-            (self.parent().currency_conversion_manager.try_forex_python, "Forex Python"),
-            (lambda c, t: (self.parent().currency_conversion_manager.try_fixer_io(c, t), "Fixer.io")),
-            (lambda c, t: (self.parent().currency_conversion_manager.get_fallback_rate(c, t), "Fallback"))
+            (manager.try_exchangerate_api, "ExchangeRate API"),
+            (manager.try_forex_python, "Forex Python"),
+            (manager.try_fixer_io, "Fixer.io"),
+            (manager.get_fallback_rate, "Fallback"),
         ]
 
         for service, name in services:
             try:
-                rate = await service(currency, 'EUR') if asyncio.iscoroutinefunction(service) else service(currency,
-                                                                                                           'EUR')
+                rate = service(currency, 'EUR')
+                if asyncio.iscoroutine(rate):
+                    rate = await rate
                 if isinstance(rate, tuple):
                     rate, _ = rate
                 if rate:
@@ -160,26 +213,34 @@ class ProcessingWorker(QThread):
 
     def run(self):
         """Esegue il processo principale di analisi"""
+        loop = None
         try:
-            self.log_message.emit("Avvio analisi scontrino...")
+            if self.client is None:
+                raise ValueError("API key OpenAI mancante")
+
+            self.log_message.emit(f"Avvio analisi scontrino: {os.path.basename(self.image_path)}")
+            self.progress.emit(f"Analisi di {os.path.basename(self.image_path)}...")
 
             image_base64 = self.encode_image()
             analysis_text = self.extract_text_from_image(image_base64)
             self.log_message.emit(f"Testo estratto: {analysis_text}")
 
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                data = loop.run_until_complete(self.process_chains(analysis_text))
-                self.log_message.emit("Processo completato con successo")
-                self.finished.emit(data)
-            finally:
-                loop.close()
+            result = self.process_chains(analysis_text)
+            if asyncio.iscoroutine(result):
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                result = loop.run_until_complete(result)
+
+            self.log_message.emit("Processo completato con successo")
+            self.finished.emit(result)
 
         except Exception as e:
             error_msg = f"Errore elaborazione: {str(e)}"
             self.log_message.emit(error_msg)
             self.error.emit(error_msg)
+        finally:
+            if loop is not None:
+                loop.close()
 
     def encode_image(self) -> str:
         """Codifica l'immagine in base64"""
@@ -187,7 +248,9 @@ class ProcessingWorker(QThread):
             return base64.b64encode(image_file.read()).decode('utf-8')
 
     def extract_text_from_image(self, image_base64: str) -> str:
-        """Estrae il testo dall'immagine usando GPT-4 Vision"""
+        """Estrae il testo dall'immagine usando GPT-4o Vision"""
+        ext = os.path.splitext(self.image_path or "")[1].lower()
+        mime = _MIME_TYPES.get(ext, "image/jpeg")
         completion = self.client.chat.completions.create(
             model="gpt-4o",
             messages=[{
@@ -206,70 +269,10 @@ Rispondi SOLO con il JSON."""
                 }, {
                     "type": "image_url",
                     "image_url": {
-                        "url": f"data:image/jpeg;base64,{image_base64}"
+                        "url": f"data:{mime};base64,{image_base64}"
                     }
                 }]
             }],
             max_tokens=1000
         )
         return completion.choices[0].message.content.strip()
-
-    def load_or_get_api_key(self,parent_widget):
-        """
-        Carica l'API key da file o chiede all'utente di inserirla.
-
-        Args:
-            parent_widget: Widget genitore per il dialogo di input
-
-        Returns:
-            str: API key valida
-        """
-        api_key_file = "api_key.txt"
-
-        def is_valid_api_key(key):
-            """Verifica se l'API key ha il formato corretto"""
-            return key.startswith("sk-proj-") and len(key) > 20
-
-        def save_api_key(key):
-            """Salva l'API key nel file"""
-            try:
-                with open(api_key_file, "w") as f:
-                    f.write(key.strip())
-                return True
-            except Exception as e:
-                print(f"Errore nel salvare l'API key: {str(e)}")
-                return False
-
-        try:
-            # Prova a leggere l'API key dal file
-            if os.path.exists(api_key_file):
-                with open(api_key_file, "r") as f:
-                    api_key = f.read().strip()
-                    if is_valid_api_key(api_key):
-                        return api_key
-        except Exception as e:
-            print(f"Errore nella lettura dell'API key: {str(e)}")
-
-        # Se il file non esiste o l'API key non è valida, chiedi all'utente
-        while True:
-            api_key, ok = QInputDialog.getText(
-                parent_widget,
-                "Inserisci API Key",
-                "Inserisci la tua OpenAI API key:",
-                QLineEdit.Password
-            )
-
-            if not ok:
-                raise ValueError("È necessaria una API key valida per continuare")
-
-            if is_valid_api_key(api_key):
-                # Salva la nuova API key
-                if save_api_key(api_key):
-                    return api_key
-            else:
-                QMessageBox.warning(
-                    parent_widget,
-                    "API Key non valida",
-                    "L'API key deve iniziare con 'sk-proj-' ed essere sufficientemente lunga.\nRiprova."
-                )
-

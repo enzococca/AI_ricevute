@@ -1,5 +1,5 @@
 """
-Automatically generated file from migration script.
+Pre-elaborazione delle immagini degli scontrini.
 """
 
 
@@ -32,7 +32,7 @@ class OCRAgent:
         """Rimuove il rumore dall'immagine."""
         try:
             import cv2
-            return cv2.fastNlMeansDenoisingColored(image)
+            return cv2.fastNlMeansDenoisingColored(image, None, 10, 10, 7, 21)
         except:
             return image
 
@@ -46,19 +46,51 @@ class OCRAgent:
         except:
             return image
 
+    @staticmethod
+    def load_image(image_path: str):
+        """Legge un'immagine come array BGR. Supporta anche HEIC/HEIF (foto iPhone),
+        anche se salvate con estensione .jpg/.png."""
+        import cv2
+        import numpy as np
+        image = cv2.imread(image_path)
+        if image is not None:
+            return image
+        try:
+            from PIL import Image, ImageOps
+            try:
+                from pillow_heif import register_heif_opener
+                register_heif_opener()
+            except ImportError:
+                pass
+            with Image.open(image_path) as img:
+                img = ImageOps.exif_transpose(img).convert("RGB")
+                return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+        except Exception:
+            return None
+
     def optimize_image(self, image_path: str) -> str:
         """Ottimizza l'immagine per il riconoscimento del testo."""
         try:
             import cv2
-            image = cv2.imread(image_path)
+            import os
+            image = self.load_image(image_path)
+            if image is None:
+                raise ValueError(f"Impossibile leggere l'immagine: {image_path}")
 
             # Applica i metodi di preprocessing in sequenza
             for method in self.preprocessing_methods:
                 image = method(image)
 
-            # Salva l'immagine ottimizzata
-            optimized_path = image_path.replace(".", "_optimized.")
-            cv2.imwrite(optimized_path, image)
+            # Salva l'immagine ottimizzata in una cartella temporanea
+            import tempfile
+            root, ext = os.path.splitext(os.path.basename(image_path))
+            # Formati che OpenCV sa scrivere; tutto il resto (es. HEIC) diventa JPEG
+            ext = ext.lower() if ext.lower() in (".jpg", ".jpeg", ".png", ".webp") \
+                and cv2.imread(image_path) is not None else ".jpg"
+            fd, optimized_path = tempfile.mkstemp(prefix=f"{root}_optimized_", suffix=ext)
+            os.close(fd)
+            if not cv2.imwrite(optimized_path, image):
+                raise ValueError(f"Impossibile salvare l'immagine: {optimized_path}")
             return optimized_path
         except Exception as e:
             print(f"Errore nell'ottimizzazione dell'immagine: {str(e)}")

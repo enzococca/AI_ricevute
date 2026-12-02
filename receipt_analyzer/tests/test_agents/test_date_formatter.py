@@ -26,7 +26,8 @@ class TestDateFormatterAgent(unittest.TestCase):
         test_cases = [
             ("01/12/24", "2024-12-01"),
             ("01-12-24", "2024-12-01"),
-            ("24/12/01", "2024-12-01"),
+            # Ambiguo: per gli scontrini europei prevale GG/MM/AA
+            ("24/12/01", "2001-12-24"),
         ]
         for input_date, expected in test_cases:
             with self.subTest(input_date=input_date):
