@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Scontrini",
+    "slug": "scontrini",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.enzococca.scontrini",
+      "appleTeamId": "668967U5LQ"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.enzococca.scontrini"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Serve la fotocamera per fotografare gli scontrini",
+          "photosPermission": "Serve l'accesso alle foto per scegliere gli scontrini"
+        }
+      ]
+    ],
+    "scheme": "scontrini",
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

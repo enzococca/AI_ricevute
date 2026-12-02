@@ -26,3 +26,12 @@ dist/
 .claude/
 
 AI_ricevute.py
+
+# Scratch degli strumenti di sviluppo
+.superpowers/
+
+# App mobile
+mobile/node_modules/
+mobile/ios/
+mobile/android/
+mobile/.expo/
