@@ -103,7 +103,8 @@ jobs:
           OPENAI_API_KEY: sk-selftest-fake-key-000000000000
           EXCHANGE_RATE_API_KEY: "000000000000000000000000"
         run: |
-          timeout 240 dist/AnalizzatoreScontrini.app/Contents/MacOS/AnalizzatoreScontrini
+          # macOS non ha `timeout`: alarm di perl termina il processo dopo 240 s
+          perl -e 'alarm shift; exec @ARGV' 240 dist/AnalizzatoreScontrini.app/Contents/MacOS/AnalizzatoreScontrini
           cat "$RICEVUTE_SELFTEST_OUT"
           grep -q "SELFTEST OK" "$RICEVUTE_SELFTEST_OUT"
 
