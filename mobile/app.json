@@ -109,7 +109,8 @@
           "photosPermission": "Serve l'accesso alle foto per scegliere gli scontrini"
         }
       ],
-      "expo-document-picker"
+      "expo-document-picker",
+      "./plugins/withReleaseSigning"
     ],
     "scheme": "scontrini",
     "experiments": {

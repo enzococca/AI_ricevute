@@ -60,7 +60,31 @@ pip install -r requirements-rag.txt   # raganything[all], include MinerU
 - [x] Monitoraggio cartella automatico (`da_elaborare/`)
 - [x] Rilevamento duplicati
 - [x] Ottimizzazione immagini
-- [ ] App Android
+- [x] App mobile iPhone/iPad/Android (`mobile/`)
+
+## 📱 App mobile (iPhone, iPad, Android)
+
+Cartella `mobile/` (Expo / React Native). Fotografi o scegli dalla galleria gli scontrini,
+GPT-4o li analizza, l'importo viene convertito in EUR **al tasso del giorno dello scontrino**.
+
+- **Progetti** (es. "Viaggio Oman 2026") con totale in EUR.
+- **Coda offline**: senza rete le foto restano in attesa e vengono analizzate al ritorno della connessione.
+- **Esporta Excel/PDF** (stesse colonne del desktop) tramite condivisione (AirDrop, Mail, File…).
+- **Condividi progetto**: crea un file `.scontrini` (dati + foto). Chi lo riceve lo apre con l'app,
+  aggiunge o corregge scontrini e lo rimanda; reimportandolo le modifiche si uniscono
+  (per ogni scontrino vince la modifica più recente).
+- La chiave OpenAI è salvata nel Portachiavi/Keystore del dispositivo; ognuno usa la propria.
+
+**Installazione su iPhone/iPad**: collega i dispositivi via cavo, attiva *Modalità sviluppatore*, poi
+```bash
+cd mobile && npm install && ./scripts/install-ios.sh
+```
+
+**Android**: l'APK è prodotto da GitHub Actions (workflow *Mobile*, artifact `Scontrini-android`).
+Per firmarlo con una chiave stabile (necessaria per installare gli aggiornamenti) esegui una volta
+`mobile/scripts/setup-android-signing.sh`.
+
+**Sviluppo**: `cd mobile && npm test` (test logica) · `npx expo run:ios` (simulatore).
 
 ## Casi d'Uso
 
@@ -154,4 +178,4 @@ Per supporto, apri una issue o contatta il team di sviluppo.
 - [ ] Supporto per più valute di base
 - [ ] Dashboard web
 - [ ] API REST
-- [ ] App mobile companion
+- [x] App mobile companion
