@@ -32,6 +32,8 @@ export interface Receipt {
   attempts: number;
   author: string;
   possibleDuplicateOf: string | null;
+  /** Tag per raggruppare gli scontrini nel progetto. */
+  tags: string[];
   createdAt: string;
   updatedAt: string;
   deleted: boolean;

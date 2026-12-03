@@ -1,3 +1,4 @@
+import { normalizeTags } from './tags';
 /** Unione di un file di progetto (.scontrini) con l'archivio locale. */
 import { normalizeCurrency, parseAmount } from './currency';
 import { CATEGORIES, type Category, type Project, type Receipt, type ReceiptStatus } from './types';
@@ -95,6 +96,7 @@ export function normalizeIncomingReceipt(raw: any, projectId: string): Receipt |
     attempts: typeof raw.attempts === 'number' && raw.attempts >= 0 ? Math.floor(raw.attempts) : 0,
     author: str(raw.author),
     possibleDuplicateOf: strOrNull(raw.possibleDuplicateOf),
+    tags: normalizeTags(raw.tags),
     createdAt: str(raw.createdAt) || updatedAt,
     updatedAt,
     deleted: raw.deleted === true,

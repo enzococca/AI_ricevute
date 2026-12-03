@@ -14,7 +14,7 @@ const toReceipt = (r: Row): Receipt => ({
   amountEur: r.amount_eur ?? null, rate: r.rate ?? null, rateDate: r.rate_date ?? null, rateSource: r.rate_source ?? null,
   merchant: r.merchant, place: r.place, category: r.category as Category, subcategory: r.subcategory,
   file: r.file, hash: r.hash, status: r.status as ReceiptStatus, error: r.error ?? null, attempts: r.attempts,
-  author: r.author, possibleDuplicateOf: r.possible_duplicate_of ?? null,
+  author: r.author, possibleDuplicateOf: r.possible_duplicate_of ?? null, tags: [],
   createdAt: r.created_at, updatedAt: r.updated_at, deleted: !!r.deleted,
 });
 

@@ -61,7 +61,7 @@ export async function addPhotos(
       date: null, amount: null, currency: null, amountEur: null, rate: null, rateDate: null, rateSource: null,
       merchant: '', place: '', category: 'Altro', subcategory: '',
       file: fileName, hash, status: 'pending', error: null, attempts: 0,
-      author, possibleDuplicateOf: null, createdAt: now, updatedAt: now, deleted: false,
+      author, possibleDuplicateOf: null, tags: [], createdAt: now, updatedAt: now, deleted: false,
     };
     await saveReceipt(db, r);
     added++;

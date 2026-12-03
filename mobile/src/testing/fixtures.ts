@@ -11,7 +11,7 @@ export function makeReceipt(over: Partial<Receipt> = {}): Receipt {
     rate: 2.4698, rateDate: '2024-12-16', rateSource: 'currency-api',
     merchant: 'Lulu', place: 'Muscat', category: 'Shopping', subcategory: 'Supermercato',
     file: 'r1.jpg', hash: 'h1', status: 'done', error: null, attempts: 0,
-    author: 'Enzo', possibleDuplicateOf: null,
+    author: 'Enzo', possibleDuplicateOf: null, tags: [],
     createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', deleted: false,
     ...over,
   };
