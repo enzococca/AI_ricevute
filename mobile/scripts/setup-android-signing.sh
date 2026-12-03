@@ -3,6 +3,7 @@
 # La chiave resta in ~/.scontrini-keys (fuori dal repo): CONSERVALA, senza di essa
 # non si possono installare aggiornamenti sopra l'app già installata.
 set -euo pipefail
+cd "$(dirname "$0")"  # gh ricava il repository GitHub dalla cartella corrente
 K="$HOME/.scontrini-keys"
 mkdir -p "$K" && chmod 700 "$K"
 if [ ! -f "$K/scontrini-release.keystore" ]; then
