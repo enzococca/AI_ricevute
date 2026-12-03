@@ -73,7 +73,7 @@ GPT-4o li analizza, l'importo viene convertito in EUR **al tasso del giorno dell
 - **Condividi progetto**: crea un file `.scontrini` (dati + foto). Chi lo riceve lo apre con l'app,
   aggiunge o corregge scontrini e lo rimanda; reimportandolo le modifiche si uniscono
   (per ogni scontrino vince la modifica più recente).
-- La chiave OpenAI è salvata nel Portachiavi/Keystore del dispositivo; ognuno usa la propria.
+- Servizio di analisi a scelta: **Google Gemini (gratuito)**, OpenAI, OpenRouter (modelli open), Ollama sul proprio computer o un servizio compatibile OpenAI. Le chiavi restano nel Portachiavi/Keystore del dispositivo; ognuno usa la propria.
 
 **Installazione su iPhone/iPad**: collega i dispositivi via cavo, attiva *Modalità sviluppatore*, poi
 ```bash
@@ -103,7 +103,7 @@ Ogni push su `main` compila automaticamente con GitHub Actions
 - **macOS** (Apple Silicon): `AnalizzatoreScontrini-macOS.zip` → contiene `AnalizzatoreScontrini.app`
 
 Creando un tag `v*` (es. `git tag v1.0.0 && git push --tags`) entrambi vengono allegati a una **Release**.
-Non serve installare Python. Al primo avvio l'app chiede la chiave OpenAI.
+Non serve installare Python. Al primo avvio l'app chiede quale servizio usare per leggere gli scontrini (Gemini è gratuito).
 
 > **macOS**: l'app non è firmata da Apple. La prima volta aprila con *tasto destro → Apri*
 > (oppure Impostazioni di Sistema → Privacy e sicurezza → "Apri comunque").
@@ -123,12 +123,16 @@ Test: `python -m pytest -q` (dalla cartella `receipt_analyzer`).
 
 ## Configurazione
 
-Al primo avvio l'app chiede la **OpenAI API key** (obbligatoria) e, facoltativamente, la chiave
-**ExchangeRate-API**. Vengono salvate nella cartella dati. In alternativa si possono usare variabili d'ambiente:
+Al primo avvio l'app chiede il **servizio di analisi** (pulsante *Servizio di analisi* per cambiarlo):
+Google Gemini (gratuito, chiave da https://aistudio.google.com/apikey), OpenAI, OpenRouter, Ollama in locale
+o un servizio compatibile OpenAI. Facoltativa la chiave **ExchangeRate-API**. Le chiavi sono salvate nella
+cartella dati. In alternativa si possono usare variabili d'ambiente:
 
 | Variabile | Uso |
 |---|---|
-| `OPENAI_API_KEY` | chiave OpenAI (GPT-4o) |
+| `GEMINI_API_KEY` | chiave Google Gemini |
+| `OPENAI_API_KEY` | chiave OpenAI (GPT-4o; serve anche per la ricerca RAG) |
+| `OPENROUTER_API_KEY` | chiave OpenRouter |
 | `EXCHANGE_RATE_API_KEY` | tassi di cambio aggiornati (facoltativa) |
 | `FIXER_API_KEY` | fonte alternativa tassi (facoltativa) |
 | `RICEVUTE_DATA_DIR` | cartella dati personalizzata |

@@ -13,6 +13,7 @@ from PyQt5.QtCore import QThread, pyqtSignal
 import openai
 
 from ..utils.currency import normalize_currency
+from ..utils.llm_settings import LlmConfig
 
 _MIME_TYPES = {
     ".png": "image/png",
@@ -32,12 +33,12 @@ class ProcessingWorker(QThread):
     # Chiede al thread GUI di mostrare il dialogo per la categoria manuale
     category_requested = pyqtSignal(str)
 
-    def __init__(self, parent=None, api_key: Optional[str] = None, currency_manager=None):
+    def __init__(self, parent=None, llm: Optional[LlmConfig] = None, currency_manager=None):
         super().__init__(parent)
         self.image_path = None
         self.analysis_chain = None
-        self.api_key_openai = api_key
-        self.client = openai.OpenAI(api_key=api_key) if api_key else None
+        self.llm = llm
+        self.client = openai.OpenAI(api_key=llm.client_key, base_url=llm.base_url) if llm else None
         self._currency_manager = currency_manager
         self._category_event = threading.Event()
         self._manual_category = None
@@ -216,7 +217,7 @@ class ProcessingWorker(QThread):
         loop = None
         try:
             if self.client is None:
-                raise ValueError("API key OpenAI mancante")
+                raise ValueError("API key mancante: configura il servizio di analisi")
 
             self.log_message.emit(f"Avvio analisi scontrino: {os.path.basename(self.image_path)}")
             self.progress.emit(f"Analisi di {os.path.basename(self.image_path)}...")
@@ -248,11 +249,11 @@ class ProcessingWorker(QThread):
             return base64.b64encode(image_file.read()).decode('utf-8')
 
     def extract_text_from_image(self, image_base64: str) -> str:
-        """Estrae il testo dall'immagine usando GPT-4o Vision"""
+        """Estrae i dati dall'immagine con il modello vision scelto"""
         ext = os.path.splitext(self.image_path or "")[1].lower()
         mime = _MIME_TYPES.get(ext, "image/jpeg")
         completion = self.client.chat.completions.create(
-            model="gpt-4o",
+            model=self.llm.model,
             messages=[{
                 "role": "user",
                 "content": [{
@@ -273,6 +274,6 @@ Rispondi SOLO con il JSON."""
                     }
                 }]
             }],
-            max_tokens=1000
+            max_tokens=self.llm.max_tokens
         )
         return completion.choices[0].message.content.strip()

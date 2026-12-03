@@ -26,6 +26,8 @@ from ..services.receipt_analyzer import ReceiptAnalysisChain
 from ..agents.file_agent import FileAgent
 from ..agents.ocr_agent import OCRAgent
 from ..utils import api_keys
+from ..utils import llm_settings
+from .llm_settings_dialog import LlmSettingsDialog
 from ..utils.currency import normalize_currency
 from ..utils.config import (DATA_DIR, WATCH_DIR, INBOX_DIR, REPORTS_DIR, EXCEL_PATH,
                             FONTS_DIR, CONFIG_DIR, IMAGE_EXTENSIONS,
@@ -134,7 +136,8 @@ class ReceiptProcessor(QMainWindow):
         self.ocr_agent = OCRAgent()
 
         # API key e servizi
-        self.openai_api_key = api_keys.find_openai_key()
+        self.openai_api_key = api_keys.find_openai_key()  # usata anche dalla ricerca RAG
+        self.llm_config = llm_settings.load_config()
         self.currency_conversion_manager = CurrencyConversionManager(
             self, exchange_api_key=self._load_exchange_key()
         )
@@ -144,7 +147,7 @@ class ReceiptProcessor(QMainWindow):
         self.log_action(f"Copia le immagini in '{INBOX_DIR}' per elaborarle automaticamente.")
 
         self.start_watching()
-        # Chiede la chiave OpenAI dopo che la finestra è visibile
+        # Chiede il servizio di analisi dopo che la finestra è visibile
         QTimer.singleShot(0, self._ensure_analysis_chain)
 
     # ------------------------------------------------------------------ setup
@@ -162,21 +165,29 @@ class ReceiptProcessor(QMainWindow):
         return key
 
     def _ensure_analysis_chain(self) -> bool:
-        """Garantisce che chiave OpenAI e catena LLM siano pronte."""
+        """Garantisce che servizio di analisi e catena LLM siano pronti."""
         if self.receipt_analysis_chain is not None:
             return True
-        if not self.openai_api_key:
-            self.openai_api_key = api_keys.ask_openai_key(self)
-        if not self.openai_api_key:
-            self.log_action("API key OpenAI non configurata: l'analisi degli scontrini è disabilitata.", "warning")
-            self.status_label.setText("API key OpenAI mancante: premi 'Carica Scontrini' per inserirla")
+        if self.llm_config is None and LlmSettingsDialog(self).exec_():
+            self.llm_config = llm_settings.load_config()
+        if self.llm_config is None:
+            self.log_action("Servizio di analisi non configurato: l'analisi degli scontrini è disabilitata.", "warning")
+            self.status_label.setText("Servizio di analisi non configurato: premi 'Servizio di analisi'")
             return False
         try:
-            self.receipt_analysis_chain = ReceiptAnalysisChain(self, self.openai_api_key)
+            self.receipt_analysis_chain = ReceiptAnalysisChain(self, self.llm_config)
+            self.log_action(f"Analisi scontrini con {self.llm_config.label} ({self.llm_config.model})")
             return True
         except Exception as e:
             self.handle_error(f"Impossibile inizializzare l'analisi: {str(e)}")
             return False
+
+    def configure_llm(self):
+        """Cambia il servizio che legge gli scontrini (Gemini, OpenAI, Ollama...)."""
+        if LlmSettingsDialog(self).exec_():
+            self.llm_config = llm_settings.load_config()
+            self.receipt_analysis_chain = None
+            self._ensure_analysis_chain()
 
     def log_action(self, message: str, level: str = "info"):
         """Logga un'azione nella finestra dei log."""
@@ -231,6 +242,11 @@ class ReceiptProcessor(QMainWindow):
         self.folder_button.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(DATA_DIR)))
         buttons.addWidget(self.folder_button)
+
+        self.llm_button = QPushButton("Servizio di analisi")
+        self.llm_button.setMinimumHeight(40)
+        self.llm_button.clicked.connect(self.configure_llm)
+        buttons.addWidget(self.llm_button)
         layout.addLayout(buttons)
 
         # --- Sezione "Chiedi ai tuoi scontrini" (RAG) ---
@@ -403,7 +419,7 @@ class ReceiptProcessor(QMainWindow):
             return False
 
         self.status_label.setText("Elaborazione in corso...")
-        worker = ProcessingWorker(self, api_key=self.openai_api_key,
+        worker = ProcessingWorker(self, llm=self.llm_config,
                                   currency_manager=self.currency_conversion_manager)
         worker.setup(processed_path, self.receipt_analysis_chain)
 

@@ -20,10 +20,10 @@ class ReceiptAnalysisChain:
             Il modello, passa attraverso l'LLM e analizza il risultato in formati strutturati.
     """
 
-    def __init__(self, processor, api_key: str):
+    def __init__(self, processor, llm):
+        """llm: LlmConfig del servizio scelto (OpenAI, Gemini, Ollama...)."""
 
         self.logger = processor.log_signal.emit
-        api_openai = api_key
 
         from langchain_openai import ChatOpenAI
         from langchain_core.prompts import ChatPromptTemplate
@@ -31,8 +31,10 @@ class ReceiptAnalysisChain:
 
         self.llm = ChatOpenAI(
             temperature=0,
-            api_key = api_openai,
-            model="gpt-4o",
+            api_key=llm.client_key,
+            base_url=llm.base_url,
+            model=llm.model,
+            max_tokens=llm.max_tokens,
             streaming=True
         )
 

@@ -7,12 +7,16 @@ import os
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 from src.workers.processing import ProcessingWorker
+from src.utils.llm_settings import resolve
+
+OPENAI = resolve("openai", "", "", "sk-test-key-1234567890")
+GEMINI = resolve("gemini", "", "", "AIza-test")
 
 
 class TestProcessingWorker(unittest.TestCase):
     def setUp(self):
         self.currency_manager = Mock()
-        self.worker = ProcessingWorker(api_key="sk-test-key-1234567890",
+        self.worker = ProcessingWorker(llm=OPENAI,
                                        currency_manager=self.currency_manager)
         self.mock_analysis_chain = Mock()
         self.worker.analysis_chain = self.mock_analysis_chain
@@ -20,9 +24,21 @@ class TestProcessingWorker(unittest.TestCase):
     @patch('src.workers.processing.openai.OpenAI')
     def test_worker_initialization(self, mock_openai):
         """Il worker crea il client OpenAI con la chiave passata."""
-        worker = ProcessingWorker(api_key="sk-test-key-1234567890")
+        worker = ProcessingWorker(llm=OPENAI)
         self.assertIsNotNone(worker.client)
-        mock_openai.assert_called_once_with(api_key="sk-test-key-1234567890")
+        mock_openai.assert_called_once_with(api_key="sk-test-key-1234567890", base_url=None)
+
+    @patch('src.workers.processing.openai.OpenAI')
+    def test_worker_gemini_usa_endpoint_e_modello_scelti(self, mock_openai):
+        worker = ProcessingWorker(llm=GEMINI)
+        mock_openai.assert_called_once_with(api_key="AIza-test", base_url=GEMINI.base_url)
+        worker.image_path = "x.jpg"
+        create = mock_openai.return_value.chat.completions.create
+        create.return_value.choices = [Mock(message=Mock(content=' {"data": null} '))]
+        self.assertEqual(worker.extract_text_from_image("QUJD"), '{"data": null}')
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["model"], "gemini-flash-latest")
+        self.assertGreaterEqual(kwargs["max_tokens"], 4096)
 
     def test_worker_without_key_emits_error(self):
         """Senza chiave il worker non apre dialoghi ma emette un errore."""
