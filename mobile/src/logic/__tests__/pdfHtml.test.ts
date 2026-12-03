@@ -33,6 +33,27 @@ test('report: A4 orizzontale, totale, categorie, arabo intatto, HTML escapato', 
   expect(html).not.toContain('500,00');
 });
 
+test('report con tag: colonna Tag, tag escapati, riepilogo per tag con la nota', () => {
+  const html = buildReportHtml(
+    makeProject(),
+    [
+      makeReceipt({ id: 'a', amountEur: 40, tags: ['Hotel', 'Rimborsabile'] }),
+      makeReceipt({ id: 'b', amountEur: 10, tags: ['<b>x'] }),
+    ],
+    '2026-12-03T10:00:00.000Z',
+  );
+  expect(html).toContain('<th>Tag</th>');
+  expect(html).toContain('Hotel, Rimborsabile');
+  expect(html).toContain('&lt;b&gt;x');
+  expect(html).toContain('Spese per tag');
+  expect(html).toContain('Uno scontrino con più tag è contato in ognuno.');
+});
+
+test('report senza tag: niente riepilogo per tag', () => {
+  const html = buildReportHtml(makeProject(), [makeReceipt()], '2026-12-03T10:00:00.000Z');
+  expect(html).not.toContain('Spese per tag');
+});
+
 import { parseDateInput } from '../format';
 
 test.each([

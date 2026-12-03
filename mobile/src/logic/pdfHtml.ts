@@ -1,5 +1,6 @@
 import { activeSorted, description, totalEur } from './excel';
 import { currencyDecimals, formatDateIt, formatNumberIt } from './format';
+import { tagSummary } from './tags';
 import type { Project, Receipt } from './types';
 
 const esc = (s: unknown) =>
@@ -29,6 +30,7 @@ export function buildReportHtml(project: Project, receipts: Receipt[], generated
   <td dir="auto">${esc(description(r))}</td>
   <td>${esc(r.category)}</td>
   <td dir="auto">${esc(r.subcategory)}</td>
+  <td dir="auto">${esc(r.tags.join(', '))}</td>
   <td class="f">${esc(r.file)}</td>
 </tr>`,
     )
@@ -38,6 +40,15 @@ export function buildReportHtml(project: Project, receipts: Receipt[], generated
     .sort((a, b) => b[1] - a[1])
     .map(([c, v]) => `<tr><td>${esc(c)}</td><td class="n">${esc(formatNumberIt(v, 2))} EUR</td></tr>`)
     .join('\n');
+
+  const byTag = tagSummary(rows);
+  const tagSection = byTag.length
+    ? `<h2>Spese per tag</h2>
+<table class="cat"><tbody>
+${byTag.map((t) => `<tr><td dir="auto">${esc(t.tag)} (${t.count})</td><td class="n">${esc(formatNumberIt(t.totalEur, 2))} EUR</td></tr>`).join('\n')}
+</tbody></table>
+<p>Uno scontrino con più tag è contato in ognuno.</p>`
+    : '';
 
   return `<!DOCTYPE html>
 <html lang="it"><head><meta charset="utf-8">
@@ -57,7 +68,7 @@ export function buildReportHtml(project: Project, receipts: Receipt[], generated
 <h1>Report Scontrini – ${esc(project.name)}</h1>
 <div class="meta">Generato il: ${esc(genText)}</div>
 <table>
-<thead><tr><th>Data</th><th>Importo</th><th>Valuta</th><th>EUR</th><th>Descrizione</th><th>Categoria</th><th>Sottocategoria</th><th>File</th></tr></thead>
+<thead><tr><th>Data</th><th>Importo</th><th>Valuta</th><th>EUR</th><th>Descrizione</th><th>Categoria</th><th>Sottocategoria</th><th>Tag</th><th>File</th></tr></thead>
 <tbody>
 ${body}
 </tbody></table>
@@ -67,5 +78,6 @@ ${body}
 <table class="cat"><tbody>
 ${cats}
 </tbody></table>
+${tagSection}
 </body></html>`;
 }
