@@ -1,4 +1,4 @@
-import { mergeProjectFile, type ProjectFile } from '../merge';
+import { mergeProjectFile, normalizeIncomingReceipt, type ProjectFile } from '../merge';
 import { makeProject, makeReceipt } from '../../testing/fixtures';
 
 const T1 = '2026-01-01T00:00:00.000Z';
@@ -69,4 +69,11 @@ test('scontrino cancellato mai visto in locale: salvato come tombstone ma non co
 test('importare un progetto cancellato localmente lo rende di nuovo visibile', () => {
   const local = makeProject({ deleted: true, updatedAt: T2 });
   expect(mergeProjectFile(local, [], file([makeReceipt()], makeProject({ updatedAt: T1 }))).project.deleted).toBe(false);
+});
+
+test('tag dal file: validi, non validi o assenti', () => {
+  expect(normalizeIncomingReceipt(makeReceipt({ tags: [' Hotel ', 'hotel'] }), 'p1')?.tags).toEqual(['Hotel']);
+  expect(normalizeIncomingReceipt({ ...makeReceipt(), tags: 5 }, 'p1')?.tags).toEqual([]);
+  const { tags, ...old } = makeReceipt();
+  expect(normalizeIncomingReceipt(old, 'p1')?.tags).toEqual([]);
 });

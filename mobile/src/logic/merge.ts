@@ -1,6 +1,6 @@
-import { normalizeTags } from './tags';
 /** Unione di un file di progetto (.scontrini) con l'archivio locale. */
 import { normalizeCurrency, parseAmount } from './currency';
+import { normalizeTags } from './tags';
 import { CATEGORIES, type Category, type Project, type Receipt, type ReceiptStatus } from './types';
 
 export interface ProjectFile {

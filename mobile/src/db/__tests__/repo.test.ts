@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { migrate } from '../schema';
 import {
   cacheRate, cachedRate, getProject, getReceipt, hashExists, listProjects, listReceipts,
-  receiptsByStatus, saveProject, saveReceipt,
+  receiptsByStatus, renameTagInProject, saveProject, saveReceipt,
 } from '../repo';
 import { testDb } from '../testDb';
 import { makeProject, makeReceipt } from '../../testing/fixtures';
@@ -72,4 +72,44 @@ test('cache tassi round-trip', async () => {
   const r = { rate: 2.4698, rateDate: '2024-12-16', source: 'currency-api' as const, approximate: false };
   await cacheRate(db, 'OMR', '2024-12-16', r);
   expect(await cachedRate(db, 'OMR', '2024-12-16')).toEqual(r);
+});
+
+test('i tag si salvano e si rileggono', async () => {
+  const db = await freshDb();
+  await saveReceipt(db, makeReceipt({ tags: ['Hotel', 'Rimborsabile'] }));
+  expect((await getReceipt(db, 'r1'))?.tags).toEqual(['Hotel', 'Rimborsabile']);
+});
+
+test('database vecchio senza colonna tags: migrate la aggiunge senza perdere dati, due volte senza errori', async () => {
+  const db = testDb();
+  await db.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE receipts (
+      id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL, date TEXT, amount REAL, currency TEXT,
+      amount_eur REAL, rate REAL, rate_date TEXT, rate_source TEXT,
+      merchant TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'Altro', subcategory TEXT NOT NULL DEFAULT '',
+      file TEXT NOT NULL, hash TEXT NOT NULL, status TEXT NOT NULL, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+      author TEXT NOT NULL DEFAULT '', possible_duplicate_of TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO receipts (id, project_id, merchant, file, hash, status, created_at, updated_at) VALUES ('old', 'p1', 'Lulu', 'f.jpg', 'h', 'done', 'T', 'T');`);
+  await migrate(db, randomUUID, () => NOW);
+  await migrate(db, randomUUID, () => NOW);
+  expect(await getReceipt(db, 'old')).toMatchObject({ merchant: 'Lulu', tags: [] });
+});
+
+test('renameTagInProject cambia solo gli scontrini con quel tag e ne aggiorna la data', async () => {
+  const db = await freshDb();
+  await saveReceipt(db, makeReceipt({ id: 'a', tags: ['Hotel', 'Cena'] }));
+  await saveReceipt(db, makeReceipt({ id: 'b', tags: ['hotel'] }));
+  await saveReceipt(db, makeReceipt({ id: 'c', tags: ['Cena'] }));
+  await saveReceipt(db, makeReceipt({ id: 'd', tags: ['Hotel'], deleted: true }));
+  await saveReceipt(db, makeReceipt({ id: 'e', projectId: 'altro', tags: ['Hotel'] }));
+  expect(await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', 'T9')).toBe(2);
+  expect(await getReceipt(db, 'a')).toMatchObject({ tags: ['Alloggio', 'Cena'], updatedAt: 'T9' });
+  expect(await getReceipt(db, 'b')).toMatchObject({ tags: ['Alloggio'], updatedAt: 'T9' });
+  expect((await getReceipt(db, 'c'))?.updatedAt).toBe('2026-01-01T00:00:00.000Z');
+  expect((await getReceipt(db, 'd'))?.tags).toEqual(['Hotel']);
+  expect((await getReceipt(db, 'e'))?.tags).toEqual(['Hotel']);
+  expect(await renameTagInProject(db, 'p1', 'Cena', '', 'T10')).toBe(2);
+  expect((await getReceipt(db, 'a'))?.tags).toEqual(['Alloggio']);
 });

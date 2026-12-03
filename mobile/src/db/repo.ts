@@ -1,4 +1,5 @@
 import type { RateResult } from '../logic/rates';
+import { normalizeTags, renameTagIn } from '../logic/tags';
 import type { Category, Project, Receipt, ReceiptStatus } from '../logic/types';
 import type { Db } from './db';
 
@@ -8,13 +9,21 @@ const toProject = (r: Row): Project => ({
   id: r.id, name: r.name, createdAt: r.created_at, updatedAt: r.updated_at, deleted: !!r.deleted,
 });
 
+function parseTags(raw: unknown): string[] {
+  try {
+    return normalizeTags(typeof raw === 'string' ? JSON.parse(raw) : []);
+  } catch {
+    return [];
+  }
+}
+
 const toReceipt = (r: Row): Receipt => ({
   id: r.id, projectId: r.project_id,
   date: r.date ?? null, amount: r.amount ?? null, currency: r.currency ?? null,
   amountEur: r.amount_eur ?? null, rate: r.rate ?? null, rateDate: r.rate_date ?? null, rateSource: r.rate_source ?? null,
   merchant: r.merchant, place: r.place, category: r.category as Category, subcategory: r.subcategory,
   file: r.file, hash: r.hash, status: r.status as ReceiptStatus, error: r.error ?? null, attempts: r.attempts,
-  author: r.author, possibleDuplicateOf: r.possible_duplicate_of ?? null, tags: [],
+  author: r.author, possibleDuplicateOf: r.possible_duplicate_of ?? null, tags: parseTags(r.tags),
   createdAt: r.created_at, updatedAt: r.updated_at, deleted: !!r.deleted,
 });
 
@@ -57,14 +66,14 @@ export async function getReceipt(db: Db, id: string): Promise<Receipt | null> {
 const RECEIPT_COLUMNS = [
   'id', 'project_id', 'date', 'amount', 'currency', 'amount_eur', 'rate', 'rate_date', 'rate_source',
   'merchant', 'place', 'category', 'subcategory', 'file', 'hash', 'status', 'error', 'attempts',
-  'author', 'possible_duplicate_of', 'created_at', 'updated_at', 'deleted',
+  'author', 'possible_duplicate_of', 'created_at', 'updated_at', 'deleted', 'tags',
 ];
 
 export async function saveReceipt(db: Db, r: Receipt): Promise<void> {
   const values = [
     r.id, r.projectId, r.date, r.amount, r.currency, r.amountEur, r.rate, r.rateDate, r.rateSource,
     r.merchant, r.place, r.category, r.subcategory, r.file, r.hash, r.status, r.error, r.attempts,
-    r.author, r.possibleDuplicateOf, r.createdAt, r.updatedAt, r.deleted ? 1 : 0,
+    r.author, r.possibleDuplicateOf, r.createdAt, r.updatedAt, r.deleted ? 1 : 0, JSON.stringify(normalizeTags(r.tags)),
   ];
   const updates = RECEIPT_COLUMNS.slice(1).map((c) => `${c} = excluded.${c}`).join(', ');
   await db.run(
@@ -122,4 +131,16 @@ export async function cacheRate(db: Db, currency: string, date: string, r: RateR
     `INSERT OR REPLACE INTO rates (currency, date, rate, rate_date, source, approximate) VALUES (?, ?, ?, ?, ?, ?)`,
     [currency, date, r.rate, r.rateDate, r.source, r.approximate ? 1 : 0],
   );
+}
+
+/** Rinomina (o elimina, con `to` vuoto) un tag in tutti gli scontrini attivi del progetto. Ritorna quanti ne ha cambiati. */
+export async function renameTagInProject(db: Db, projectId: string, from: string, to: string, now: string): Promise<number> {
+  let changed = 0;
+  for (const r of await listReceipts(db, projectId)) {
+    const tags = renameTagIn(r.tags, from, to);
+    if (JSON.stringify(tags) === JSON.stringify(r.tags)) continue;
+    await saveReceipt(db, { ...r, tags, updatedAt: now });
+    changed++;
+  }
+  return changed;
 }
