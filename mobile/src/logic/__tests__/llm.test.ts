@@ -3,7 +3,7 @@ import { DEFAULT_PROVIDER, PROVIDERS, resolveLlm } from '../llm';
 test('Gemini: endpoint compatibile OpenAI di Google e modello flash', () => {
   const g = PROVIDERS.gemini;
   expect(g.url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
-  expect(g.model).toBe('gemini-flash-latest');
+  expect(g.model).toBe('gemini-flash-lite-latest');
   expect(g.needsKey).toBe(true);
 });
 

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Scontrini",
     "slug": "scontrini",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -45,7 +45,7 @@
         },
         "NSLocalNetworkUsageDescription": "Serve per usare Ollama su un computer della tua rete per leggere gli scontrini."
       },
-      "buildNumber": "2"
+      "buildNumber": "3"
     },
     "android": {
       "adaptiveIcon": {
@@ -98,7 +98,7 @@
           ]
         }
       ],
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"

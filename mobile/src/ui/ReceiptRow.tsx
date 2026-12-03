@@ -7,7 +7,9 @@ import { colors, ui } from './theme';
 
 export function statusLabel(r: Receipt): { text: string; color: string } | null {
   switch (r.status) {
-    case 'pending': return { text: r.error === 'Chiave mancante' || r.error === 'Chiave OpenAI mancante' ? 'In attesa della chiave' : 'In attesa', color: colors.muted };
+    case 'pending':
+      if (r.error === 'Chiave mancante' || r.error === 'Chiave OpenAI mancante') return { text: 'In attesa della chiave', color: colors.muted };
+      return { text: r.error ? `In attesa: ${r.error}` : 'In attesa', color: colors.muted };
     case 'analyzing': return { text: 'In analisi…', color: colors.primary };
     case 'waiting_rate': return { text: 'In attesa del tasso', color: colors.warning };
     case 'error': return { text: 'Errore', color: colors.danger };

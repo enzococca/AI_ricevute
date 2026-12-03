@@ -21,7 +21,7 @@ export interface ProviderPreset {
 export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
   gemini: {
     id: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-    model: 'gemini-flash-latest', needsKey: true, structured: true, keyHint: 'AIza...',
+    model: 'gemini-flash-lite-latest', needsKey: true, structured: true, keyHint: 'AIza...',
     keyUrl: 'https://aistudio.google.com/apikey', note: 'Gratuito con un account Google (limiti giornalieri).',
   },
   openai: {

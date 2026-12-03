@@ -130,7 +130,7 @@ export async function processOne(deps: QueueDeps, receipt: Receipt): Promise<Rec
       r = await save(deps, r, analyzed);
     } catch (e) {
       if (e instanceof Conflict) throw e;
-      if (e instanceof NetworkError) return save(deps, r, { ...r, status: 'pending' });
+      if (e instanceof NetworkError) return save(deps, r, { ...r, status: 'pending', error: e.message });
       if (e instanceof AuthError) return save(deps, r, { ...r, status: 'error', error: e.message });
       const attempts = r.attempts + 1;
       const message = e instanceof Error ? e.message : String(e);

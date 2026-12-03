@@ -18,7 +18,7 @@ def tmp_config(tmp_path, monkeypatch):
 def test_gemini_preset_usa_endpoint_compatibile_openai():
     g = ls.PROVIDERS["gemini"]
     assert g["base_url"] == "https://generativelanguage.googleapis.com/v1beta/openai/"
-    assert g["model"] == "gemini-flash-latest"
+    assert g["model"] == "gemini-flash-lite-latest"
 
 
 def test_senza_chiavi_il_fornitore_predefinito_e_gemini_e_manca_la_config():

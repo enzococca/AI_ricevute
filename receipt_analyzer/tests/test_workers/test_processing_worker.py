@@ -37,7 +37,7 @@ class TestProcessingWorker(unittest.TestCase):
         create.return_value.choices = [Mock(message=Mock(content=' {"data": null} '))]
         self.assertEqual(worker.extract_text_from_image("QUJD"), '{"data": null}')
         kwargs = create.call_args.kwargs
-        self.assertEqual(kwargs["model"], "gemini-flash-latest")
+        self.assertEqual(kwargs["model"], "gemini-flash-lite-latest")
         self.assertGreaterEqual(kwargs["max_tokens"], 4096)
 
     def test_worker_without_key_emits_error(self):

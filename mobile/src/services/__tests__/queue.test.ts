@@ -53,6 +53,17 @@ test('offline durante l\'estrazione -> resta pending senza consumare tentativi',
   expect(r).toMatchObject({ status: 'pending', attempts: 0 });
 });
 
+test('servizio non disponibile (es. quota Gemini) -> pending con il motivo visibile, poi riuscita -> motivo cancellato', async () => {
+  const extract = jest.fn()
+    .mockRejectedValueOnce(new NetworkError('Quota di Google Gemini esaurita: riprovo più tardi'))
+    .mockResolvedValue(LULU);
+  const { deps, pending } = await setup({ extract });
+  const r1 = await processOne(deps, pending);
+  expect(r1).toMatchObject({ status: 'pending', attempts: 0, error: 'Quota di Google Gemini esaurita: riprovo più tardi' });
+  const r2 = await processOne(deps, r1);
+  expect(r2).toMatchObject({ status: 'done', error: null });
+});
+
 test('offline sul tasso -> waiting_rate, poi con rete -> done (tasso dalla cache al secondo giro)', async () => {
   const getRate = jest.fn().mockRejectedValueOnce(new NetworkError()).mockResolvedValue(RATE);
   const { deps, pending } = await setup({ getRate });

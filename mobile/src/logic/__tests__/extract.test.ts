@@ -72,6 +72,28 @@ test.each([429, 503])('%d -> NetworkError (si riprova)', async (status) => {
   await expect(extractReceipt(openai(), 'QUJD', httpFetch(status, {}).fn)).rejects.toBeInstanceOf(NetworkError);
 });
 
+test('429 per quota esaurita (Gemini) -> NetworkError che lo dice', async () => {
+  const body = [{ error: { code: 429, message: 'You exceeded your current quota, please check your plan and billing details.', status: 'RESOURCE_EXHAUSTED' } }];
+  const p = extractReceipt(gemini, 'QUJD', httpFetch(429, body).fn);
+  await expect(p).rejects.toBeInstanceOf(NetworkError);
+  await expect(p).rejects.toThrow('Quota di Google Gemini esaurita: riprovo più tardi');
+});
+
+test('nessuna risposta dal servizio entro il limite -> NetworkError, non resta in analisi', async () => {
+  jest.useFakeTimers();
+  try {
+    const fn = (_url: string, init: any) => new Promise<any>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+    });
+    const p = extractReceipt(gemini, 'QUJD', fn);
+    const check = expect(p).rejects.toThrow('Google Gemini non ha risposto');
+    jest.advanceTimersByTime(120_000);
+    await check;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('fetch che fallisce -> NetworkError', async () => {
   const fn = async () => { throw new TypeError('Network request failed'); };
   await expect(extractReceipt(openai(), 'QUJD', fn)).rejects.toBeInstanceOf(NetworkError);
@@ -88,7 +110,7 @@ test('Gemini: endpoint Google, chiave Bearer, json_schema e spazio per il ragion
   expect(calls[0].url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
   expect(calls[0].init.headers.Authorization).toBe('Bearer AIza-test');
   const body = JSON.parse(calls[0].init.body);
-  expect(body.model).toBe('gemini-flash-latest');
+  expect(body.model).toBe('gemini-flash-lite-latest');
   expect(body.response_format.type).toBe('json_schema');
   expect(body.max_tokens).toBeGreaterThanOrEqual(4096);
 });

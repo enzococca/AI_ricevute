@@ -112,6 +112,9 @@ export function parseExtraction(content: string): Extraction {
   };
 }
 
+/** Oltre questo tempo la richiesta si considera fallita e viene ritentata. */
+export const REQUEST_TIMEOUT_MS = 90_000;
+
 type HttpFetch = (url: string, init: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
 function errorMessage(body: any): string | undefined {
@@ -122,25 +125,42 @@ function errorMessage(body: any): string | undefined {
 export async function extractReceipt(cfg: LlmConfig, imageBase64: string, fetchFn: HttpFetch): Promise<Extraction> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+  // Senza risposta entro il limite la richiesta viene annullata: lo scontrino non resta "in analisi".
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller?.abort();
+  }, REQUEST_TIMEOUT_MS);
   let res;
-  try {
-    res = await fetchFn(cfg.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(buildRequestBody(imageBase64, cfg)),
-    });
-  } catch {
-    throw new NetworkError(`${cfg.label} non raggiungibile`);
-  }
-
-  if (res.status === 401 || res.status === 403) throw new AuthError(`Chiave ${cfg.label} non valida`);
-  if (res.status === 429 || res.status >= 500) throw new NetworkError(`Servizio ${cfg.label} non disponibile (${res.status})`);
-
   let body: any = null;
   try {
-    body = await res.json();
-  } catch {
-    // corpo non JSON
+    try {
+      res = await fetchFn(cfg.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildRequestBody(imageBase64, cfg)),
+        signal: controller?.signal,
+      });
+    } catch {
+      throw new NetworkError(timedOut ? `${cfg.label} non ha risposto: riprovo più tardi` : `${cfg.label} non raggiungibile`);
+    }
+
+    if (res.status === 401 || res.status === 403) throw new AuthError(`Chiave ${cfg.label} non valida`);
+
+    try {
+      body = await res.json();
+    } catch {
+      // corpo non JSON
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (res.status === 429 || res.status >= 500) {
+    const msg = errorMessage(body) ?? '';
+    if (/quota|exhausted/i.test(msg)) throw new NetworkError(`Quota di ${cfg.label} esaurita: riprovo più tardi`);
+    throw new NetworkError(`Servizio ${cfg.label} non disponibile (${res.status}): riprovo più tardi`);
   }
   if (!res.ok) {
     const msg = errorMessage(body);

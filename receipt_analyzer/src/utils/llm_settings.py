@@ -16,7 +16,7 @@ PROVIDERS = {
     "gemini": {
         "label": "Google Gemini (gratuito)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "model": "gemini-flash-latest",
+        "model": "gemini-flash-lite-latest",
         "needs_key": True,
         "key_hint": "AIza...",
         "key_url": "https://aistudio.google.com/apikey",
