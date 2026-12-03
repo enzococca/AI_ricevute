@@ -39,7 +39,8 @@ def test_salva_gemini_con_chiave_e_modello_personalizzato(tmp_config):
     cfg = ls.load_config()
     assert (cfg.provider, cfg.model, cfg.api_key) == ("gemini", "gemini-2.5-pro", "AIza-test-key")
     assert cfg.base_url == ls.PROVIDERS["gemini"]["base_url"]
-    assert oct(os.stat(tmp_config / "api_key_gemini.txt").st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # su Windows i permessi POSIX non esistono
+        assert oct(os.stat(tmp_config / "api_key_gemini.txt").st_mode & 0o777) == "0o600"
 
 
 def test_ollama_senza_chiave_con_indirizzo_completato():
