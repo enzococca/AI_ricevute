@@ -104,12 +104,26 @@ test('renameTagInProject cambia solo gli scontrini con quel tag e ne aggiorna la
   await saveReceipt(db, makeReceipt({ id: 'c', tags: ['Cena'] }));
   await saveReceipt(db, makeReceipt({ id: 'd', tags: ['Hotel'], deleted: true }));
   await saveReceipt(db, makeReceipt({ id: 'e', projectId: 'altro', tags: ['Hotel'] }));
-  expect(await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', 'T9')).toBe(2);
-  expect(await getReceipt(db, 'a')).toMatchObject({ tags: ['Alloggio', 'Cena'], updatedAt: 'T9' });
-  expect(await getReceipt(db, 'b')).toMatchObject({ tags: ['Alloggio'], updatedAt: 'T9' });
+  expect(await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', '2026-12-03T09:00:00.000Z')).toBe(2);
+  expect(await getReceipt(db, 'a')).toMatchObject({ tags: ['Alloggio', 'Cena'], updatedAt: '2026-12-03T09:00:00.000Z' });
+  expect(await getReceipt(db, 'b')).toMatchObject({ tags: ['Alloggio'], updatedAt: '2026-12-03T09:00:00.000Z' });
   expect((await getReceipt(db, 'c'))?.updatedAt).toBe('2026-01-01T00:00:00.000Z');
   expect((await getReceipt(db, 'd'))?.tags).toEqual(['Hotel']);
   expect((await getReceipt(db, 'e'))?.tags).toEqual(['Hotel']);
-  expect(await renameTagInProject(db, 'p1', 'Cena', '', 'T10')).toBe(2);
+  expect(await renameTagInProject(db, 'p1', 'Cena', '', '2026-12-03T10:00:00.000Z')).toBe(2);
   expect((await getReceipt(db, 'a'))?.tags).toEqual(['Alloggio']);
+});
+
+test('renameTagInProject su uno scontrino in analisi: torna in coda (non resta bloccato)', async () => {
+  const db = await freshDb();
+  await saveReceipt(db, makeReceipt({ id: 'a', status: 'analyzing', tags: ['Hotel'] }));
+  await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', '2026-12-03T09:00:00.000Z');
+  expect(await getReceipt(db, 'a')).toMatchObject({ status: 'pending', tags: ['Alloggio'] });
+});
+
+test('renameTagInProject: data di modifica sempre più recente di quella attuale (orologi diversi)', async () => {
+  const db = await freshDb();
+  await saveReceipt(db, makeReceipt({ id: 'a', tags: ['Hotel'], updatedAt: '2030-01-01T00:00:00.000Z' }));
+  await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', '2026-12-03T10:00:00.000Z');
+  expect((await getReceipt(db, 'a'))!.updatedAt > '2030-01-01T00:00:00.000Z').toBe(true);
 });

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { getReceipt, listReceipts, saveReceipt } from '../db/repo';
-import { normalizeCurrency, parseAmount } from '../logic/currency';
-import { currencyDecimals, formatDateIt, formatNumberIt, parseDateInput } from '../logic/format';
+import { formatDateIt, formatNumberIt } from '../logic/format';
+import { applyForm, formFromReceipt, type ReceiptFormValues } from '../logic/receiptEdit';
 import { projectTags } from '../logic/tags';
 import { CATEGORIES, type Category, type Receipt } from '../logic/types';
 import { photoFile } from '../services/fileIO';
@@ -16,7 +16,10 @@ import { colors, ui } from './theme';
 export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void }) {
   const { db, deps, kick, refresh } = useApp();
   const r = useLoad(() => getReceipt(db, id), [id]);
-  const [form, setForm] = useState({ date: '', amount: '', currency: '', merchant: '', place: '', subcategory: '' });
+  const [form, setForm] = useState<ReceiptFormValues>({ date: '', amount: '', currency: '', merchant: '', place: '', subcategory: '' });
+  // Lo scontrino com'era quando il modulo è stato riempito: base delle modifiche
+  const [base, setBase] = useState<Receipt | null>(null);
+  const [tagDraft, setTagDraft] = useState('');
   const [category, setCategory] = useState<Category>('Altro');
   const [tags, setTags] = useState<string[]>([]);
   const siblings = useLoad(async () => (r ? listReceipts(db, r.projectId) : []), [r?.projectId]) ?? [];
@@ -30,12 +33,9 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
     if (dirty && loadedId === r.id) return;
     setLoadedId(r.id);
     setDirty(false);
-    setForm({
-      date: formatDateIt(r.date),
-      amount: r.amount === null ? '' : formatNumberIt(r.amount, currencyDecimals(r.currency)).replace(/\./g, ''),
-      currency: r.currency ?? '',
-      merchant: r.merchant, place: r.place, subcategory: r.subcategory,
-    });
+    setForm(formFromReceipt(r));
+    setBase(r);
+    setTagDraft('');
     setCategory(r.category);
     setTags(r.tags);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -51,20 +51,14 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
   const status = statusLabel(r);
 
   async function save() {
-    if (!r) return;
-    const date = form.date.trim() ? parseDateInput(form.date) : null;
-    if (form.date.trim() && !date) return Alert.alert('Data non valida', 'Usa il formato gg/mm/aaaa.');
-    const amount = form.amount.trim() ? parseAmount(form.amount) : null;
-    if (form.amount.trim() && amount === null) return Alert.alert('Importo non valido', 'Esempio: 12,50');
-    const currency = normalizeCurrency(form.currency);
-    const updated: Receipt = {
-      ...r, date, amount, currency, category, tags,
-      merchant: form.merchant.trim(), place: form.place.trim(), subcategory: form.subcategory.trim(),
-      updatedAt: new Date().toISOString(),
-    };
+    if (!r || !base) return;
+    const res = applyForm(base, form, category, tags, tagDraft, new Date().toISOString());
+    if ('error' in res) {
+      return Alert.alert(res.error, res.error === 'Data non valida' ? 'Usa il formato gg/mm/aaaa.' : 'Esempio: 12,50');
+    }
     setBusy(true);
     try {
-      await saveUserEdit(deps, r, updated);
+      await saveUserEdit(deps, base, res.receipt);
       setDirty(false);
       refresh();
       kick();
@@ -152,6 +146,11 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
       <Text style={ui.label}>Tag</Text>
       <TagEditor
         value={tags}
+        text={tagDraft}
+        onTextChange={(t) => {
+          setDirty(true);
+          setTagDraft(t);
+        }}
         suggestions={projectTags(siblings)}
         onChange={(t) => {
           setDirty(true);

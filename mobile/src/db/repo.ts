@@ -133,13 +133,24 @@ export async function cacheRate(db: Db, currency: string, date: string, r: RateR
   );
 }
 
-/** Rinomina (o elimina, con `to` vuoto) un tag in tutti gli scontrini attivi del progetto. Ritorna quanti ne ha cambiati. */
+/**
+ * Rinomina (o elimina, con `to` vuoto) un tag in tutti gli scontrini attivi del progetto. Ritorna quanti ne ha cambiati.
+ * Ogni riga viene riletta subito prima di scriverla; uno scontrino in analisi torna in coda, perché il salvataggio
+ * dell'analisi in corso verrà scartato come modifica concorrente. Chi chiama deve far ripartire la coda.
+ */
 export async function renameTagInProject(db: Db, projectId: string, from: string, to: string, now: string): Promise<number> {
   let changed = 0;
-  for (const r of await listReceipts(db, projectId)) {
-    const tags = renameTagIn(r.tags, from, to);
-    if (JSON.stringify(tags) === JSON.stringify(r.tags)) continue;
-    await saveReceipt(db, { ...r, tags, updatedAt: now });
+  for (const { id } of await listReceipts(db, projectId)) {
+    const current = await getReceipt(db, id);
+    if (!current || current.deleted) continue;
+    const tags = renameTagIn(current.tags, from, to);
+    if (JSON.stringify(tags) === JSON.stringify(current.tags)) continue;
+    await saveReceipt(db, {
+      ...current,
+      tags,
+      status: current.status === 'analyzing' ? 'pending' : current.status,
+      updatedAt: now > current.updatedAt ? now : new Date(Date.parse(current.updatedAt) + 1).toISOString(),
+    });
     changed++;
   }
   return changed;

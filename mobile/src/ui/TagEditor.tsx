@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { normalizeTags } from '../logic/tags';
 import { colors, ui } from './theme';
@@ -6,8 +5,10 @@ import { colors, ui } from './theme';
 const key = (t: string) => t.toLocaleLowerCase('it');
 
 /** Tag di uno scontrino: pastiglie con ✕, campo per aggiungerne e suggerimenti dai tag del progetto. */
-export function TagEditor({ value, suggestions, onChange }: { value: string[]; suggestions: string[]; onChange(tags: string[]): void }) {
-  const [text, setText] = useState('');
+export function TagEditor({
+  value, text, onTextChange, suggestions, onChange,
+}: { value: string[]; text: string; onTextChange(t: string): void; suggestions: string[]; onChange(tags: string[]): void }) {
+  const setText = onTextChange;
   const add = (t: string) => {
     const next = normalizeTags([...value, t]);
     if (next.length !== value.length) onChange(next);

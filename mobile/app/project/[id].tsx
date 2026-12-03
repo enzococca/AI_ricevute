@@ -43,6 +43,7 @@ export default function ProjectScreen() {
       await renameTagInProject(db, id, from, to, new Date().toISOString());
       setFilter({ kind: 'all' });
       refresh();
+      kick();
     });
   }
 
