@@ -65,6 +65,7 @@ jobs:
           fi
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           {
+            echo  # il file non termina con un a capo: senza, la prima riga si attaccherebbe all'ultima
             echo "SCONTRINI_STORE_FILE=$RUNNER_TEMP/release.keystore"
             echo "SCONTRINI_STORE_PASSWORD=$STORE_PASSWORD"
             echo "SCONTRINI_KEY_ALIAS=$KEY_ALIAS"
