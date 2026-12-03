@@ -1,5 +1,6 @@
-/** Estrazione dei dati di uno scontrino con GPT-4o vision (una sola chiamata). */
+/** Estrazione dei dati di uno scontrino con un modello vision (una sola chiamata). */
 import { normalizeCurrency, parseAmount } from './currency';
+import { PROVIDERS, type LlmConfig } from './llm';
 import { NetworkError } from './rates';
 import { CATEGORIES, type Category } from './types';
 
@@ -13,15 +14,13 @@ export interface Extraction {
   subcategory: string;
 }
 
-/** Chiave OpenAI rifiutata: inutile ritentare. */
+/** Chiave rifiutata dal servizio: inutile ritentare. */
 export class AuthError extends Error {
-  constructor(message = 'Chiave OpenAI non valida') {
+  constructor(message = 'Chiave non valida') {
     super(message);
     this.name = 'AuthError';
   }
 }
-
-export const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 
 const PROMPT = `Sei un assistente che legge scontrini e ricevute fotografati.
 Estrai:
@@ -32,7 +31,8 @@ Estrai:
 - luogo: città o indirizzo
 - categoria: una tra Cibo e Ristorazione, Trasporti, Shopping, Servizi, Altro
 - sottocategoria: descrizione breve più specifica (es. Supermercato, Taxi, Caffetteria)
-Usa stringhe vuote per esercente/luogo/sottocategoria se non presenti.`;
+Usa stringhe vuote per esercente/luogo/sottocategoria se non presenti.
+Rispondi SOLO con un oggetto JSON con queste chiavi: data, importo, valuta, esercente, luogo, categoria, sottocategoria.`;
 
 const SCHEMA = {
   type: 'object',
@@ -49,15 +49,20 @@ const SCHEMA = {
   required: ['data', 'importo', 'valuta', 'esercente', 'luogo', 'categoria', 'sottocategoria'],
 };
 
-export function buildRequestBody(imageBase64: string): object {
+const OPENAI_DEFAULT = { model: PROVIDERS.openai.model, structured: true, provider: 'openai' };
+
+export function buildRequestBody(
+  imageBase64: string,
+  cfg: Pick<LlmConfig, 'model' | 'structured' | 'provider'> = OPENAI_DEFAULT as any,
+): object {
   return {
-    model: 'gpt-4o',
-    max_tokens: 500,
+    model: cfg.model,
+    // I modelli che "ragionano" (Gemini) consumano token prima della risposta.
+    max_tokens: cfg.provider === 'openai' ? 500 : 4096,
     temperature: 0,
-    response_format: {
-      type: 'json_schema',
-      json_schema: { name: 'scontrino', strict: true, schema: SCHEMA },
-    },
+    ...(cfg.structured
+      ? { response_format: { type: 'json_schema', json_schema: { name: 'scontrino', strict: true, schema: SCHEMA } } }
+      : {}),
     messages: [
       {
         role: 'user',
@@ -82,7 +87,15 @@ export function parseExtraction(content: string): Extraction {
   try {
     o = JSON.parse(cleaned);
   } catch {
-    throw new Error('Risposta del modello non valida');
+    // modelli senza output strutturato: JSON in mezzo al testo
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    try {
+      o = start >= 0 && end > start ? JSON.parse(cleaned.slice(start, end + 1)) : null;
+    } catch {
+      o = null;
+    }
+    if (!o) throw new Error('Risposta del modello non valida');
   }
   if (!o || typeof o !== 'object') throw new Error('Risposta del modello non valida');
 
@@ -101,20 +114,27 @@ export function parseExtraction(content: string): Extraction {
 
 type HttpFetch = (url: string, init: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
-export async function extractReceipt(apiKey: string, imageBase64: string, fetchFn: HttpFetch): Promise<Extraction> {
+function errorMessage(body: any): string | undefined {
+  const err = Array.isArray(body) ? body[0]?.error : body?.error;
+  return typeof err?.message === 'string' ? err.message : undefined;
+}
+
+export async function extractReceipt(cfg: LlmConfig, imageBase64: string, fetchFn: HttpFetch): Promise<Extraction> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
   let res;
   try {
-    res = await fetchFn(OPENAI_URL, {
+    res = await fetchFn(cfg.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(buildRequestBody(imageBase64)),
+      headers,
+      body: JSON.stringify(buildRequestBody(imageBase64, cfg)),
     });
   } catch {
-    throw new NetworkError();
+    throw new NetworkError(`${cfg.label} non raggiungibile`);
   }
 
-  if (res.status === 401) throw new AuthError();
-  if (res.status === 429 || res.status >= 500) throw new NetworkError(`Servizio OpenAI non disponibile (${res.status})`);
+  if (res.status === 401 || res.status === 403) throw new AuthError(`Chiave ${cfg.label} non valida`);
+  if (res.status === 429 || res.status >= 500) throw new NetworkError(`Servizio ${cfg.label} non disponibile (${res.status})`);
 
   let body: any = null;
   try {
@@ -123,7 +143,9 @@ export async function extractReceipt(apiKey: string, imageBase64: string, fetchF
     // corpo non JSON
   }
   if (!res.ok) {
-    throw new Error(body?.error?.message ?? `Errore OpenAI (${res.status})`);
+    const msg = errorMessage(body);
+    if (msg && /api key/i.test(msg) && res.status === 400) throw new AuthError(`Chiave ${cfg.label} non valida`);
+    throw new Error(msg ?? `Errore ${cfg.label} (${res.status})`);
   }
   const content = body?.choices?.[0]?.message?.content;
   if (typeof content !== 'string') throw new Error('Risposta del modello non valida');

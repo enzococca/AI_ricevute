@@ -3,6 +3,7 @@ import { migrate } from '../../db/schema';
 import { getReceipt, saveReceipt } from '../../db/repo';
 import { testDb } from '../../db/testDb';
 import { AuthError, type Extraction } from '../../logic/extract';
+import { resolveLlm } from '../../logic/llm';
 import { NetworkError, type RateResult } from '../../logic/rates';
 import { makeReceipt } from '../../testing/fixtures';
 import { processOne, recomputeEur, recoverInterrupted, runQueue, saveUserEdit, type QueueDeps } from '../queue';
@@ -18,7 +19,7 @@ async function setup(over: Partial<QueueDeps> = {}) {
   let tick = 0;
   const deps: QueueDeps = {
     db,
-    getApiKey: async () => 'sk-test',
+    getLlm: async () => resolveLlm({ provider: 'openai' }, 'sk-test'),
     readImageBase64: async () => 'QUJD',
     extract: jest.fn(async () => LULU),
     getRate: jest.fn(async () => RATE),
@@ -90,7 +91,7 @@ test('foto illeggibile (importo null) -> done senza EUR e senza chiamare i tassi
 
 test('chiave non valida -> errore senza retry', async () => {
   const { deps, pending } = await setup({ extract: jest.fn(async () => { throw new AuthError(); }) });
-  expect(await processOne(deps, pending)).toMatchObject({ status: 'error', error: 'Chiave OpenAI non valida' });
+  expect(await processOne(deps, pending)).toMatchObject({ status: 'error', error: 'Chiave non valida' });
 });
 
 test('altri errori: 3 tentativi poi error', async () => {
@@ -139,14 +140,14 @@ test('runQueue elabora tutti i pending e non si sovrappone', async () => {
 });
 
 test('runQueue senza chiave non fa nulla', async () => {
-  const { db, deps } = await setup({ getApiKey: async () => null });
+  const { db, deps } = await setup({ getLlm: async () => null });
   await runQueue(deps);
   expect((await getReceipt(db, 'r1'))?.status).toBe('pending');
   expect(deps.extract).not.toHaveBeenCalled();
 });
 
 test('runQueue senza chiave completa comunque gli scontrini in attesa del tasso', async () => {
-  const { db, deps } = await setup({ getApiKey: async () => null });
+  const { db, deps } = await setup({ getLlm: async () => null });
   await saveReceipt(db, makeReceipt({ id: 'w1', status: 'waiting_rate', hash: 'hw', amount: 10, currency: 'OMR', date: '2024-12-16', attempts: 1 }));
   await runQueue(deps);
   expect((await getReceipt(db, 'w1'))).toMatchObject({ status: 'done', amountEur: 24.7 });

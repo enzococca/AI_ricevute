@@ -7,16 +7,19 @@ import type { Db } from '../db/db';
 import { FALLBACK_EUR_RATES, roundEur } from '../logic/currency';
 import { findPossibleDuplicate } from '../logic/duplicates';
 import { AuthError, extractReceipt } from '../logic/extract';
+import type { LlmConfig } from '../logic/llm';
 import { getRateToEur, NetworkError, type RateResult } from '../logic/rates';
 import type { Receipt } from '../logic/types';
 
 export const MAX_ATTEMPTS = 3;
+export const MISSING_KEY = 'Chiave mancante';
 
 export type HttpFetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
 export interface QueueDeps {
   db: Db;
-  getApiKey(): Promise<string | null>;
+  /** Modello configurato, o null se manca la chiave/indirizzo. */
+  getLlm(): Promise<LlmConfig | null>;
   readImageBase64(file: string): Promise<string>;
   extract: typeof extractReceipt;
   getRate: typeof getRateToEur;
@@ -112,13 +115,13 @@ export async function processOne(deps: QueueDeps, receipt: Receipt): Promise<Rec
   return run(deps, async () => {
     if (receipt.status === 'waiting_rate') return convertStep(deps, receipt);
 
-    const apiKey = await deps.getApiKey();
-    if (!apiKey) return save(deps, receipt, { ...receipt, status: 'pending', error: 'Chiave OpenAI mancante' });
+    const llm = await deps.getLlm();
+    if (!llm) return save(deps, receipt, { ...receipt, status: 'pending', error: MISSING_KEY });
 
     let r = await save(deps, receipt, { ...receipt, status: 'analyzing' });
     try {
       const image = await deps.readImageBase64(r.file);
-      const x = await deps.extract(apiKey, image, deps.fetchFn);
+      const x = await deps.extract(llm, image, deps.fetchFn);
       const analyzed = {
         ...r,
         date: x.date, amount: x.amount, currency: x.currency, merchant: x.merchant, place: x.place,
@@ -171,7 +174,7 @@ export async function runQueue(deps: QueueDeps, concurrency = 2): Promise<void> 
       while (state.again) {
         state.again = false;
         // Senza chiave si completano comunque gli scontrini che aspettano solo il tasso.
-        const statuses: Receipt['status'][] = (await deps.getApiKey()) ? ['pending', 'waiting_rate'] : ['waiting_rate'];
+        const statuses: Receipt['status'][] = (await deps.getLlm()) ? ['pending', 'waiting_rate'] : ['waiting_rate'];
         const todo = await receiptsByStatus(deps.db, statuses);
         let index = 0;
         const worker = async () => {

@@ -39,7 +39,11 @@
             }
           }
         ],
-        "LSSupportsOpeningDocumentsInPlace": false
+        "LSSupportsOpeningDocumentsInPlace": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "Serve per usare Ollama su un computer della tua rete per leggere gli scontrini."
       }
     },
     "android": {
@@ -110,7 +114,15 @@
         }
       ],
       "expo-document-picker",
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
     ],
     "scheme": "scontrini",
     "experiments": {

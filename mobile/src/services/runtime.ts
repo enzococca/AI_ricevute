@@ -4,7 +4,7 @@ import type { Db } from '../db/db';
 import { extractReceipt } from '../logic/extract';
 import { getRateToEur } from '../logic/rates';
 import { photoFile } from './fileIO';
-import { getOpenAIKey } from './keys';
+import { getLlmConfig } from './keys';
 import { recoverInterrupted, runQueue, type QueueDeps } from './queue';
 
 const today = () => {
@@ -15,7 +15,7 @@ const today = () => {
 export function makeQueueDeps(db: Db, onChange: () => void): QueueDeps {
   return {
     db,
-    getApiKey: getOpenAIKey,
+    getLlm: getLlmConfig,
     readImageBase64: (file) => photoFile(file).base64(),
     extract: extractReceipt,
     getRate: getRateToEur,

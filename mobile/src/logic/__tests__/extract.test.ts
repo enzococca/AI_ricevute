@@ -1,5 +1,10 @@
 import { AuthError, buildRequestBody, extractReceipt, parseExtraction } from '../extract';
+import { resolveLlm, type LlmConfig } from '../llm';
 import { NetworkError } from '../rates';
+
+const openai = (key = 'sk-test'): LlmConfig => resolveLlm({ provider: 'openai' }, key)!;
+const gemini = resolveLlm({ provider: 'gemini' }, 'AIza-test')!;
+const ollama = resolveLlm({ provider: 'ollama', url: '192.168.1.20' }, null)!;
 
 const LULU =
   '{"data":"2024-12-16","importo":12.5,"valuta":"RO","esercente":"Lulu","luogo":"Muscat","categoria":"Shopping","sottocategoria":"Supermercato"}';
@@ -53,26 +58,59 @@ function httpFetch(status: number, body: unknown) {
 
 test('extractReceipt: chiamata autenticata a chat/completions e parsing', async () => {
   const { fn, calls } = httpFetch(200, { choices: [{ message: { content: LULU } }] });
-  const r = await extractReceipt('sk-test', 'QUJD', fn);
+  const r = await extractReceipt(openai('sk-test'), 'QUJD', fn);
   expect(calls[0].url).toBe('https://api.openai.com/v1/chat/completions');
   expect(calls[0].init.headers.Authorization).toBe('Bearer sk-test');
   expect(r.currency).toBe('OMR');
 });
 
 test('401 -> AuthError', async () => {
-  await expect(extractReceipt('sk-bad', 'QUJD', httpFetch(401, {}).fn)).rejects.toBeInstanceOf(AuthError);
+  await expect(extractReceipt(openai('sk-bad'), 'QUJD', httpFetch(401, {}).fn)).rejects.toBeInstanceOf(AuthError);
 });
 
 test.each([429, 503])('%d -> NetworkError (si riprova)', async (status) => {
-  await expect(extractReceipt('sk', 'QUJD', httpFetch(status, {}).fn)).rejects.toBeInstanceOf(NetworkError);
+  await expect(extractReceipt(openai(), 'QUJD', httpFetch(status, {}).fn)).rejects.toBeInstanceOf(NetworkError);
 });
 
 test('fetch che fallisce -> NetworkError', async () => {
   const fn = async () => { throw new TypeError('Network request failed'); };
-  await expect(extractReceipt('sk', 'QUJD', fn)).rejects.toBeInstanceOf(NetworkError);
+  await expect(extractReceipt(openai(), 'QUJD', fn)).rejects.toBeInstanceOf(NetworkError);
 });
 
 test('400 con messaggio OpenAI -> errore con il messaggio', async () => {
   const { fn } = httpFetch(400, { error: { message: 'Invalid image' } });
-  await expect(extractReceipt('sk', 'QUJD', fn)).rejects.toThrow('Invalid image');
+  await expect(extractReceipt(openai(), 'QUJD', fn)).rejects.toThrow('Invalid image');
+});
+
+test('Gemini: endpoint Google, chiave Bearer, json_schema e spazio per il ragionamento', async () => {
+  const { fn, calls } = httpFetch(200, { choices: [{ message: { content: LULU } }] });
+  await extractReceipt(gemini, 'QUJD', fn);
+  expect(calls[0].url).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+  expect(calls[0].init.headers.Authorization).toBe('Bearer AIza-test');
+  const body = JSON.parse(calls[0].init.body);
+  expect(body.model).toBe('gemini-flash-latest');
+  expect(body.response_format.type).toBe('json_schema');
+  expect(body.max_tokens).toBeGreaterThanOrEqual(4096);
+});
+
+test('Ollama: niente chiave né json_schema, il prompt chiede il JSON con le chiavi', async () => {
+  const { fn, calls } = httpFetch(200, { choices: [{ message: { content: 'Ecco i dati: ' + LULU + ' Spero aiuti.' } }] });
+  const r = await extractReceipt(ollama, 'QUJD', fn);
+  expect(calls[0].url).toBe('http://192.168.1.20:11434/v1/chat/completions');
+  expect(calls[0].init.headers.Authorization).toBeUndefined();
+  const body = JSON.parse(calls[0].init.body);
+  expect(body.response_format).toBeUndefined();
+  expect(body.model).toBe('qwen2.5vl');
+  expect(JSON.stringify(body)).toContain('sottocategoria');
+  expect(r.merchant).toBe('Lulu');
+});
+
+test('403 o 400 "API key not valid" (Gemini) -> AuthError', async () => {
+  await expect(extractReceipt(gemini, 'QUJD', httpFetch(403, {}).fn)).rejects.toBeInstanceOf(AuthError);
+  const bad = httpFetch(400, [{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }]);
+  await expect(extractReceipt(gemini, 'QUJD', bad.fn)).rejects.toBeInstanceOf(AuthError);
+});
+
+test('gli errori citano il fornitore scelto', async () => {
+  await expect(extractReceipt(gemini, 'QUJD', httpFetch(503, {}).fn)).rejects.toThrow('Google Gemini');
 });

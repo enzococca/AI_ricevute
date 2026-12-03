@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Alert, FlatList, Pressable, Text, View } from 'react-native';
 import { listProjects, saveProject } from '../src/db/repo';
 import { formatNumberIt } from '../src/logic/format';
-import { getOpenAIKey } from '../src/services/keys';
+import { getLlmConfig } from '../src/services/keys';
 import { useApp, useLoad } from '../src/ui/AppContext';
 import { Button } from '../src/ui/Button';
 import { NameDialog } from '../src/ui/NameDialog';
@@ -16,7 +16,7 @@ export default function Projects() {
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    getOpenAIKey().then((k) => {
+    getLlmConfig().then((k) => {
       if (!k) router.push({ pathname: '/settings', params: { first: '1' } });
     });
   }, []);
