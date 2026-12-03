@@ -81,3 +81,10 @@ test('nessuna connessione -> NetworkError', async () => {
   const { fn } = fakeFetch(() => 'network-error');
   await expect(getRateToEur('OMR', '2024-12-16', fn, TODAY)).rejects.toBeInstanceOf(NetworkError);
 });
+
+test('NetworkError riporta il motivo (errore o codice HTTP) per poterlo mostrare', async () => {
+  const fn: FetchFn = jest.fn()
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) });
+  await expect(getRateToEur('OMR', '2024-12-16', fn, TODAY)).rejects.toThrow(/timeout.*503|503.*timeout/);
+});

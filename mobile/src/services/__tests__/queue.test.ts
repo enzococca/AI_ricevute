@@ -145,6 +145,21 @@ test('runQueue senza chiave non fa nulla', async () => {
   expect(deps.extract).not.toHaveBeenCalled();
 });
 
+test('runQueue senza chiave completa comunque gli scontrini in attesa del tasso', async () => {
+  const { db, deps } = await setup({ getApiKey: async () => null });
+  await saveReceipt(db, makeReceipt({ id: 'w1', status: 'waiting_rate', hash: 'hw', amount: 10, currency: 'OMR', date: '2024-12-16', attempts: 1 }));
+  await runQueue(deps);
+  expect((await getReceipt(db, 'w1'))).toMatchObject({ status: 'done', amountEur: 24.7 });
+  expect((await getReceipt(db, 'r1'))?.status).toBe('pending');
+  expect(deps.extract).not.toHaveBeenCalled();
+});
+
+test('in attesa del tasso: il motivo dell\'errore resta visibile', async () => {
+  const { deps, pending } = await setup({ getRate: jest.fn(async () => { throw new NetworkError('Tasso non raggiungibile: timeout'); }) });
+  const r = await processOne(deps, pending);
+  expect(r).toMatchObject({ status: 'waiting_rate', error: 'Tasso non raggiungibile: timeout' });
+});
+
 describe('modifiche dell\'utente durante l\'analisi', () => {
   test('eliminato durante l\'analisi: resta eliminato', async () => {
     const { db, pending } = await setup();

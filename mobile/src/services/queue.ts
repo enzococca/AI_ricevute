@@ -72,7 +72,7 @@ async function convertStep(deps: QueueDeps, r: Receipt): Promise<Receipt> {
       const attempts = r.attempts + 1;
       const fallback = FALLBACK_EUR_RATES[r.currency];
       if (attempts < MAX_ATTEMPTS) {
-        return save(deps, r, { ...r, status: 'waiting_rate', attempts, error: null });
+        return save(deps, r, { ...r, status: 'waiting_rate', attempts, error: e.message });
       }
       if (fallback === undefined) {
         return save(deps, r, await markDuplicate(deps, { ...r, status: 'done', attempts, amountEur: null, error: `Tasso non disponibile per ${r.currency}` }));
@@ -170,8 +170,9 @@ export async function runQueue(deps: QueueDeps, concurrency = 2): Promise<void> 
     try {
       while (state.again) {
         state.again = false;
-        if (!(await deps.getApiKey())) return;
-        const todo = await receiptsByStatus(deps.db, ['pending', 'waiting_rate']);
+        // Senza chiave si completano comunque gli scontrini che aspettano solo il tasso.
+        const statuses: Receipt['status'][] = (await deps.getApiKey()) ? ['pending', 'waiting_rate'] : ['waiting_rate'];
+        const todo = await receiptsByStatus(deps.db, statuses);
         let index = 0;
         const worker = async () => {
           while (index < todo.length) {

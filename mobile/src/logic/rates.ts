@@ -36,12 +36,13 @@ export function rateUrls(currency: string, date: string): string[] {
 type Attempt =
   | { kind: 'ok'; rate: number | null; date: string | null; source: RateResult['source'] }
   | { kind: 'not-found' }
-  | { kind: 'failed' };
+  | { kind: 'failed'; reasons: string[] };
 
 async function fetchDay(currency: string, date: string, fetchFn: FetchFn): Promise<Attempt> {
   const sources: RateResult['source'][] = ['currency-api', 'currency-api-mirror'];
   const urls = rateUrls(currency, date);
   let notFound = 0;
+  const reasons: string[] = [];
   for (let i = 0; i < urls.length; i++) {
     try {
       const res = await fetchFn(urls[i]);
@@ -49,16 +50,20 @@ async function fetchDay(currency: string, date: string, fetchFn: FetchFn): Promi
         notFound++;
         continue;
       }
-      if (!res.ok) continue;
+      if (!res.ok) {
+        reasons.push(`HTTP ${res.status}`);
+        continue;
+      }
       const body = await res.json();
       const eur = body?.[currency.toLowerCase()]?.eur;
       const rate = typeof eur === 'number' && eur > 0 ? eur : null;
       return { kind: 'ok', rate, date: typeof body?.date === 'string' ? body.date : null, source: sources[i] };
-    } catch {
+    } catch (e) {
       // errore di rete: prova la fonte successiva
+      reasons.push(e instanceof Error ? e.message : String(e));
     }
   }
-  return notFound === urls.length ? { kind: 'not-found' } : { kind: 'failed' };
+  return notFound === urls.length ? { kind: 'not-found' } : { kind: 'failed', reasons };
 }
 
 /**
@@ -99,7 +104,7 @@ export async function getRateToEur(
     attempt = await fetchDay(cur, queryDate, fetchFn);
   }
 
-  if (attempt.kind === 'failed') throw new NetworkError();
+  if (attempt.kind === 'failed') throw new NetworkError(`Tasso non raggiungibile: ${attempt.reasons.join('; ')}`);
   if (attempt.kind === 'not-found' || attempt.rate === null) return null;
 
   const rateDate = queryDate === 'latest' ? attempt.date ?? today : queryDate;

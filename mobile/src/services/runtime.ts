@@ -26,6 +26,8 @@ export function makeQueueDeps(db: Db, onChange: () => void): QueueDeps {
   };
 }
 
+const RETRY_MS = 60_000;
+
 /** Avvia la coda: all'apertura, al ritorno in primo piano e al ritorno della rete. */
 export function startQueueRuntime(db: Db, onChange: () => void): { kick: () => void; stop: () => void } {
   const deps = makeQueueDeps(db, onChange);
@@ -37,9 +39,12 @@ export function startQueueRuntime(db: Db, onChange: () => void): { kick: () => v
   const netSub = Network.addNetworkStateListener((s) => {
     if (s.isConnected && s.isInternetReachable !== false) kick();
   });
+  // Nuovo tentativo periodico (tasso o analisi rimasti in attesa) mentre l'app è aperta.
+  const timer = setInterval(() => AppState.currentState === 'active' && kick(), RETRY_MS);
   return {
     kick,
     stop: () => {
+      clearInterval(timer);
       appSub.remove();
       netSub.remove();
     },
