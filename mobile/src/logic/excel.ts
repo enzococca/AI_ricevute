@@ -35,7 +35,7 @@ export function buildWorkbookBase64(receipts: Receipt[]): string {
   const byTag = tagSummaryRows(receipts);
   if (byTag.length > 1) {
     const tagSheet = XLSX.utils.aoa_to_sheet(byTag);
-    tagSheet['!cols'] = [30, 12, 15].map((wch) => ({ wch }));
+    tagSheet['!cols'] = [30, 12, 15, 14].map((wch) => ({ wch }));
     XLSX.utils.book_append_sheet(wb, tagSheet, 'Per tag');
   }
   return XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
@@ -54,5 +54,8 @@ export function totalEur(receipts: Receipt[]): { total: number; missing: number 
 
 /** Foglio "Per tag": uno scontrino con più tag è contato in ognuno. */
 export function tagSummaryRows(receipts: Receipt[]): (string | number)[][] {
-  return [['Tag', 'Scontrini', 'Totale EUR'], ...tagSummary(receipts).map((t) => [t.tag, t.count, t.totalEur])];
+  return [
+    ['Tag', 'Scontrini', 'Totale EUR', 'Senza importo'],
+    ...tagSummary(receipts).map((t) => [t.tag, t.count, t.totalEur, t.missing]),
+  ];
 }

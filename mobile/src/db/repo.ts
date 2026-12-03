@@ -87,16 +87,20 @@ export async function saveReceipt(db: Db, r: Receipt): Promise<void> {
  * Scrive `r` solo se la riga ha ancora `expectedUpdatedAt` e non è eliminata
  * (concorrenza ottimistica tra coda e modifiche dell'utente). Ritorna true se ha scritto.
  */
-export async function saveReceiptIfUnchanged(db: Db, r: Receipt, expectedUpdatedAt: string): Promise<boolean> {
+/**
+ * Scrittura condizionata: riesce solo se la riga ha ancora `expectedUpdatedAt`. La coda non tocca i tag
+ * (`withTags` falso), le modifiche dell'utente sì.
+ */
+export async function saveReceiptIfUnchanged(db: Db, r: Receipt, expectedUpdatedAt: string, withTags = false): Promise<boolean> {
   const values = [
     r.date, r.amount, r.currency, r.amountEur, r.rate, r.rateDate, r.rateSource,
     r.merchant, r.place, r.category, r.subcategory, r.status, r.error, r.attempts,
-    r.possibleDuplicateOf, r.updatedAt,
+    r.possibleDuplicateOf, r.updatedAt, ...(withTags ? [JSON.stringify(normalizeTags(r.tags))] : []),
   ];
   await db.run(
     `UPDATE receipts SET date = ?, amount = ?, currency = ?, amount_eur = ?, rate = ?, rate_date = ?, rate_source = ?,
        merchant = ?, place = ?, category = ?, subcategory = ?, status = ?, error = ?, attempts = ?,
-       possible_duplicate_of = ?, updated_at = ?
+       possible_duplicate_of = ?, updated_at = ?${withTags ? ', tags = ?' : ''}
      WHERE id = ? AND updated_at = ? AND deleted = 0`,
     [...values, r.id, expectedUpdatedAt],
   );
@@ -141,17 +145,23 @@ export async function cacheRate(db: Db, currency: string, date: string, r: RateR
 export async function renameTagInProject(db: Db, projectId: string, from: string, to: string, now: string): Promise<number> {
   let changed = 0;
   for (const { id } of await listReceipts(db, projectId)) {
-    const current = await getReceipt(db, id);
-    if (!current || current.deleted) continue;
-    const tags = renameTagIn(current.tags, from, to);
-    if (JSON.stringify(tags) === JSON.stringify(current.tags)) continue;
-    await saveReceipt(db, {
-      ...current,
-      tags,
-      status: current.status === 'analyzing' ? 'pending' : current.status,
-      updatedAt: now > current.updatedAt ? now : new Date(Date.parse(current.updatedAt) + 1).toISOString(),
-    });
-    changed++;
+    // scrittura condizionata, ritentata se la coda o un altro salvataggio arriva in mezzo
+    for (let i = 0; i < 5; i++) {
+      const current = await getReceipt(db, id);
+      if (!current || current.deleted) break;
+      const tags = renameTagIn(current.tags, from, to);
+      if (JSON.stringify(tags) === JSON.stringify(current.tags)) break;
+      const next: Receipt = {
+        ...current,
+        tags,
+        status: current.status === 'analyzing' ? 'pending' : current.status,
+        updatedAt: now > current.updatedAt ? now : new Date(Date.parse(current.updatedAt) + 1).toISOString(),
+      };
+      if (await saveReceiptIfUnchanged(db, next, current.updatedAt, true)) {
+        changed++;
+        break;
+      }
+    }
   }
   return changed;
 }

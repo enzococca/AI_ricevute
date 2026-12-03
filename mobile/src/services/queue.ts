@@ -145,45 +145,55 @@ export async function recomputeEur(deps: QueueDeps, r: Receipt): Promise<Receipt
   return run(deps, () => convertStep(deps, { ...r, status: 'waiting_rate', attempts: 0 }));
 }
 
-const IGNORED_FOR_TAG_EDIT = new Set<keyof Receipt>(['tags', 'updatedAt']);
-
-function onlyTagsChanged(a: Receipt, b: Receipt): boolean {
-  if (JSON.stringify(a.tags) === JSON.stringify(b.tags)) return false;
-  return (Object.keys(a) as (keyof Receipt)[]).every((k) => IGNORED_FOR_TAG_EDIT.has(k) || a[k] === b[k]);
+/** Campi che l'utente ha cambiato nel modulo rispetto allo scontrino con cui l'aveva aperto. */
+function userChanges(original: Receipt, edited: Receipt): Partial<Receipt> {
+  const changes: Partial<Receipt> = {};
+  for (const k of Object.keys(edited) as (keyof Receipt)[]) {
+    if (k === 'updatedAt') continue;
+    const same = k === 'tags' ? JSON.stringify(original.tags) === JSON.stringify(edited.tags) : original[k] === edited[k];
+    if (!same) (changes as any)[k] = edited[k];
+  }
+  return changes;
 }
 
-/**
- * Solo i tag sono cambiati: si applicano allo scontrino com'è ora nel database (l'analisi può essere
- * arrivata nel frattempo) senza fermare la coda. Se era in analisi torna in coda, perché il salvataggio
- * dell'analisi in corso verrà scartato come modifica concorrente.
- */
-async function saveTags(deps: QueueDeps, original: Receipt, edited: Receipt): Promise<Receipt> {
-  const current = (await getReceipt(deps.db, original.id)) ?? original;
-  const next: Receipt = {
-    ...current,
-    tags: edited.tags,
-    status: current.status === 'analyzing' ? 'pending' : current.status,
-    updatedAt: edited.updatedAt > current.updatedAt ? edited.updatedAt : new Date(Date.parse(current.updatedAt) + 1).toISOString(),
-  };
-  await saveReceipt(deps.db, next);
-  deps.onChange();
-  return next;
-}
+const later = (wanted: string, current: string) =>
+  wanted > current ? wanted : new Date(Date.parse(current) + 1).toISOString();
+
+const MAX_SAVE_TRIES = 5;
 
 /**
- * Salvataggio di una modifica fatta a mano. I dati dell'utente vincono: se lo scontrino era
- * in coda o in analisi non viene più rianalizzato (resta il pulsante Riprova); se cambiano
- * data, importo o valuta l'EUR viene ricalcolato.
+ * Salvataggio di una modifica fatta a mano. Si applicano solo i campi cambiati, sullo scontrino com'è
+ * ora nel database (l'analisi può essere arrivata dopo l'apertura del modulo), con una scrittura
+ * condizionata ritentata se nel frattempo qualcuno lo ha modificato.
+ * - Solo tag: la coda non si ferma (se era in analisi torna in coda, perché quel risultato verrà scartato).
+ * - Altri campi: i dati dell'utente vincono; se era in coda non viene più rianalizzato (resta Riprova);
+ *   se cambiano data, importo o valuta l'EUR viene ricalcolato.
  */
 export async function saveUserEdit(deps: QueueDeps, original: Receipt, edited: Receipt): Promise<Receipt> {
-  if (onlyTagsChanged(original, edited)) return saveTags(deps, original, edited);
-  const queued = original.status === 'pending' || original.status === 'analyzing' || original.status === 'error';
-  const moneyChanged =
-    edited.date !== original.date || edited.amount !== original.amount || edited.currency !== original.currency;
-  const toSave: Receipt = queued ? { ...edited, status: 'waiting_rate', error: null, attempts: 0 } : edited;
-  await saveReceipt(deps.db, toSave);
-  deps.onChange();
-  return queued || moneyChanged ? recomputeEur(deps, toSave) : toSave;
+  const changes = userChanges(original, edited);
+  const keys = Object.keys(changes);
+  let current = (await getReceipt(deps.db, original.id)) ?? original;
+  if (keys.length === 0) return current;
+  const onlyTags = keys.length === 1 && keys[0] === 'tags';
+
+  for (let i = 0; i < MAX_SAVE_TRIES; i++) {
+    const merged: Receipt = { ...current, ...changes, updatedAt: later(edited.updatedAt, current.updatedAt) };
+    const queued = current.status === 'pending' || current.status === 'analyzing' || current.status === 'error';
+    const moneyChanged = merged.date !== current.date || merged.amount !== current.amount || merged.currency !== current.currency;
+    const toSave: Receipt = onlyTags
+      ? { ...merged, status: current.status === 'analyzing' ? 'pending' : current.status }
+      : queued
+        ? { ...merged, status: 'waiting_rate', error: null, attempts: 0 }
+        : merged;
+    if (await saveReceiptIfUnchanged(deps.db, toSave, current.updatedAt, true)) {
+      deps.onChange();
+      return !onlyTags && (queued || moneyChanged) ? recomputeEur(deps, toSave) : toSave;
+    }
+    const fresh = await getReceipt(deps.db, original.id);
+    if (!fresh || fresh.deleted) return fresh ?? current;
+    current = fresh;
+  }
+  throw new Error('Lo scontrino è stato modificato più volte nello stesso momento: riprova');
 }
 
 const running = new WeakMap<Db, { promise: Promise<void>; again: boolean }>();

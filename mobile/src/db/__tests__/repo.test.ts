@@ -127,3 +127,22 @@ test('renameTagInProject: data di modifica sempre più recente di quella attuale
   await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', '2026-12-03T10:00:00.000Z');
   expect((await getReceipt(db, 'a'))!.updatedAt > '2030-01-01T00:00:00.000Z').toBe(true);
 });
+
+test('renameTagInProject con una scrittura concorrente: la tiene e rinomina comunque', async () => {
+  const base = await freshDb();
+  await saveReceipt(base, makeReceipt({ id: 'a', tags: ['Hotel'], merchant: '' }));
+  let fired = false;
+  const db = {
+    ...base,
+    all: async (sql: string, params?: any[]) => {
+      const rows = await base.all(sql, params);
+      if (!fired && /SELECT \* FROM receipts WHERE id = \?/.test(sql)) {
+        fired = true;
+        await saveReceipt(base, makeReceipt({ id: 'a', tags: ['Hotel'], merchant: 'Lulu', updatedAt: '2026-06-01T00:00:00.000Z' }));
+      }
+      return rows as any;
+    },
+  };
+  await renameTagInProject(db, 'p1', 'Hotel', 'Alloggio', '2026-12-03T09:00:00.000Z');
+  expect(await getReceipt(base, 'a')).toMatchObject({ merchant: 'Lulu', tags: ['Alloggio'] });
+});

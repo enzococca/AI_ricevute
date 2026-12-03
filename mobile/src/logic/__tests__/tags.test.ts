@@ -1,5 +1,5 @@
 import { makeReceipt } from '../../testing/fixtures';
-import { filterByTag, normalizeTags, projectTags, renameTagIn, tagSummary } from '../tags';
+import { effectiveFilter, filterByTag, normalizeTags, projectTags, renameTagIn, tagSummary } from '../tags';
 
 test('normalizeTags: spazi, doppioni senza maiuscole, 30 caratteri, non-stringhe', () => {
   expect(normalizeTags(['  Hotel ', 'hotel', 'Cliente   Rossi', '', 3, 'x'.repeat(40)])).toEqual(['Hotel', 'Cliente Rossi', 'x'.repeat(30)]);
@@ -39,4 +39,11 @@ test('renameTagIn: rinomina, unisce se già presente, elimina con nome vuoto', (
   expect(renameTagIn(['Hotel', 'Cena'], 'Hotel', 'Alloggio')).toEqual(['Alloggio', 'Cena']);
   expect(renameTagIn(['Hotel', 'Cena'], 'Hotel', '')).toEqual(['Cena']);
   expect(renameTagIn(['Cena'], 'Hotel', 'Alloggio')).toEqual(['Cena']);
+});
+
+test('effectiveFilter: tag sparito o nessun tag nel progetto -> Tutti', () => {
+  expect(effectiveFilter({ kind: 'tag', tag: 'hotel' }, ['Hotel'])).toEqual({ kind: 'tag', tag: 'hotel' });
+  expect(effectiveFilter({ kind: 'tag', tag: 'Vecchio' }, ['Hotel'])).toEqual({ kind: 'all' });
+  expect(effectiveFilter({ kind: 'none' }, ['Hotel'])).toEqual({ kind: 'none' });
+  expect(effectiveFilter({ kind: 'none' }, [])).toEqual({ kind: 'all' });
 });

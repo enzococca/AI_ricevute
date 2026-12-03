@@ -36,9 +36,9 @@ test('totalEur: esclude eliminati e conta quelli senza importo', () => {
 
 test('tagSummaryRows: intestazione e una riga per tag', () => {
   expect(tagSummaryRows(receipts)).toEqual([
-    ['Tag', 'Scontrini', 'Totale EUR'],
-    ['Hotel', 1, 40],
-    ['Rimborsabile', 1, 40],
+    ['Tag', 'Scontrini', 'Totale EUR', 'Senza importo'],
+    ['Hotel', 1, 40, 0],
+    ['Rimborsabile', 1, 40, 0],
   ]);
 });
 

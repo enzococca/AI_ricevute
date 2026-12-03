@@ -30,6 +30,13 @@ export function projectTags(receipts: Receipt[]): string[] {
 
 export type TagFilter = { kind: 'all' } | { kind: 'none' } | { kind: 'tag'; tag: string };
 
+/** Filtro da usare davvero: un tag sparito, o "Senza tag" quando il progetto non ha più tag, torna a "Tutti". */
+export function effectiveFilter(f: TagFilter, tags: string[]): TagFilter {
+  if (f.kind === 'tag' && !tags.some((t) => key(t) === key(f.tag))) return { kind: 'all' };
+  if (f.kind === 'none' && tags.length === 0) return { kind: 'all' };
+  return f;
+}
+
 const hasTag = (r: Receipt, tag: string) => r.tags.some((t) => key(t) === key(tag));
 
 export function filterByTag(receipts: Receipt[], f: TagFilter): Receipt[] {

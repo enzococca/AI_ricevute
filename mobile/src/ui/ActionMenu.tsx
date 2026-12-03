@@ -14,6 +14,9 @@ export function ActionMenu({
 }: { visible: boolean; title?: string; actions: MenuAction[]; onClose(): void }) {
   // Su iOS un'altra finestra (dialogo, conferma) si apre solo a menu chiuso del tutto.
   const pending = useRef<(() => void) | null>(null);
+  // Durante la dissolvenza di chiusura il menu mostra ancora le voci che aveva
+  const shown = useRef({ title, actions });
+  if (visible) shown.current = { title, actions };
   const runPending = () => {
     const fn = pending.current;
     pending.current = null;
@@ -31,9 +34,10 @@ export function ActionMenu({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={runPending}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <View style={styles.sheet}>
-          {title ? <Text style={styles.title}>{title}</Text> : null}
-          {actions.map((a) => (
+        {/* i tocchi sul pannello (titolo, margini) non chiudono il menu */}
+        <View style={styles.sheet} onStartShouldSetResponder={() => true}>
+          {shown.current.title ? <Text style={styles.title}>{shown.current.title}</Text> : null}
+          {shown.current.actions.map((a) => (
             <Pressable
               key={a.text}
               accessibilityRole="button"

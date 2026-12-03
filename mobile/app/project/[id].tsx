@@ -4,7 +4,7 @@ import { ActionSheetIOS, Alert, FlatList, Platform, Pressable, Text, useWindowDi
 import { getProject, listReceipts, renameTagInProject, saveProject } from '../../src/db/repo';
 import { totalEur } from '../../src/logic/excel';
 import { formatNumberIt } from '../../src/logic/format';
-import { filterByTag, projectTags, tagSummary, type TagFilter } from '../../src/logic/tags';
+import { effectiveFilter, filterByTag, projectTags, tagSummary, type TagFilter } from '../../src/logic/tags';
 import { addPhotos } from '../../src/services/capture';
 import { shareExcel, sharePdf, shareProjectFile } from '../../src/services/share';
 import { useApp, useLoad } from '../../src/ui/AppContext';
@@ -30,9 +30,7 @@ export default function ProjectScreen() {
   const [tagMenu, setTagMenu] = useState<string | null>(null);
   const [renamingTag, setRenamingTag] = useState<string | null>(null);
   const tags = projectTags(receipts);
-  // un tag rinominato o sparito (es. da un progetto importato) riporta su "Tutti"
-  const active: TagFilter =
-    filter.kind === 'tag' && !tags.some((t) => t.toLocaleLowerCase('it') === filter.tag.toLocaleLowerCase('it')) ? { kind: 'all' } : filter;
+  const active = effectiveFilter(filter, tags);
   const shown = filterByTag(receipts, active);
   const { total, missing } = totalEur(shown);
   const byTag = active.kind === 'all' ? tagSummary(receipts) : [];
@@ -108,7 +106,7 @@ export default function ProjectScreen() {
           <View style={{ marginTop: 8 }}>
             {byTag.map((t) => (
               <View key={t.tag} style={[ui.row, { justifyContent: 'space-between', paddingVertical: 2 }]}>
-                <Text style={{ color: colors.text, flexShrink: 1 }}>{`${t.tag} (${t.count})`}</Text>
+                <Text style={{ color: colors.text, flexShrink: 1 }}>{`${t.tag} (${t.count}${t.missing ? `, ${t.missing} senza importo` : ''})`}</Text>
                 <Text style={{ color: colors.text }}>{formatNumberIt(t.totalEur, 2)} €</Text>
               </View>
             ))}

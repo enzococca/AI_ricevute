@@ -45,7 +45,7 @@ export function buildReportHtml(project: Project, receipts: Receipt[], generated
   const tagSection = byTag.length
     ? `<h2>Spese per tag</h2>
 <table class="cat"><tbody>
-${byTag.map((t) => `<tr><td dir="auto">${esc(t.tag)} (${t.count})</td><td class="n">${esc(formatNumberIt(t.totalEur, 2))} EUR</td></tr>`).join('\n')}
+${byTag.map((t) => `<tr><td dir="auto">${esc(t.tag)} (${t.count}${t.missing ? `, ${t.missing} senza importo` : ''})</td><td class="n">${esc(formatNumberIt(t.totalEur, 2))} EUR</td></tr>`).join('\n')}
 </tbody></table>
 <p>Uno scontrino con più tag è contato in ognuno.</p>`
     : '';

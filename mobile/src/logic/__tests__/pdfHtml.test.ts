@@ -39,6 +39,7 @@ test('report con tag: colonna Tag, tag escapati, riepilogo per tag con la nota',
     [
       makeReceipt({ id: 'a', amountEur: 40, tags: ['Hotel', 'Rimborsabile'] }),
       makeReceipt({ id: 'b', amountEur: 10, tags: ['<b>x'] }),
+      makeReceipt({ id: 'c', amountEur: null, tags: ['Hotel'] }),
     ],
     '2026-12-03T10:00:00.000Z',
   );
@@ -46,6 +47,7 @@ test('report con tag: colonna Tag, tag escapati, riepilogo per tag con la nota',
   expect(html).toContain('Hotel, Rimborsabile');
   expect(html).toContain('&lt;b&gt;x');
   expect(html).toContain('Spese per tag');
+  expect(html).toContain('Hotel (2, 1 senza importo)');
   expect(html).toContain('Uno scontrino con più tag è contato in ognuno.');
 });
 

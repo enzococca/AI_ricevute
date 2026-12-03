@@ -261,3 +261,37 @@ test('solo tag mentre è in analisi: torna in coda per essere rianalizzato', asy
   const saved = await saveUserEdit(deps, analyzing, { ...analyzing, tags: ['Hotel'], updatedAt: '2026-12-03T11:00:00.000Z' });
   expect(saved).toMatchObject({ status: 'pending', tags: ['Hotel'] });
 });
+
+test('modifica di un campo da un modulo aperto prima della fine dell\'analisi: l\'analisi arrivata resta', async () => {
+  const { db, deps, pending } = await setup();
+  await processOne(deps, pending);
+  const saved = await saveUserEdit(deps, pending, { ...pending, merchant: 'Bar X', updatedAt: '2026-12-03T11:00:00.000Z' });
+  expect(saved).toMatchObject({ status: 'done', merchant: 'Bar X', amount: 12.5, amountEur: 30.87, place: 'Muscat' });
+  expect(await getReceipt(db, 'r1')).toMatchObject({ merchant: 'Bar X', amountEur: 30.87 });
+});
+
+/** Db che, alla prima lettura dello scontrino, fa arrivare una scrittura concorrente (es. la coda). */
+function racingDb(base: QueueDeps['db'], concurrent: () => Promise<void>): QueueDeps['db'] {
+  let fired = false;
+  return {
+    ...base,
+    all: async (sql: string, params?: any[]) => {
+      const rows = await base.all(sql, params);
+      if (!fired && /SELECT \* FROM receipts WHERE id = \?/.test(sql)) {
+        fired = true;
+        await concurrent();
+      }
+      return rows as any;
+    },
+  };
+}
+
+test('solo tag con una scrittura concorrente tra lettura e salvataggio: non si perde né l\'una né l\'altra', async () => {
+  const { db, deps, pending } = await setup();
+  const raced = racingDb(db, async () => {
+    await saveReceipt(db, { ...pending, status: 'done', merchant: 'Lulu', amount: 12.5, updatedAt: '2026-12-03T10:59:00.000Z' });
+  });
+  const saved = await saveUserEdit({ ...deps, db: raced }, pending, { ...pending, tags: ['Hotel'], updatedAt: '2026-12-03T11:00:00.000Z' });
+  expect(saved).toMatchObject({ merchant: 'Lulu', amount: 12.5, tags: ['Hotel'] });
+  expect(await getReceipt(db, 'r1')).toMatchObject({ merchant: 'Lulu', amount: 12.5, tags: ['Hotel'] });
+});

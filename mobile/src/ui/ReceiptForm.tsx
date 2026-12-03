@@ -62,6 +62,8 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
       setDirty(false);
       refresh();
       kick();
+    } catch (e) {
+      Alert.alert('Non salvato', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
