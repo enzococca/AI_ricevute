@@ -5,8 +5,8 @@ import { ui } from './theme';
 
 /** Richiesta di un nome (Alert.prompt esiste solo su iOS). */
 export function NameDialog({
-  visible, title, initial = '', onCancel, onSubmit,
-}: { visible: boolean; title: string; initial?: string; onCancel(): void; onSubmit(name: string): void }) {
+  visible, title, initial = '', placeholder = 'Es. Viaggio Oman 2026', onCancel, onSubmit,
+}: { visible: boolean; title: string; initial?: string; placeholder?: string; onCancel(): void; onSubmit(name: string): void }) {
   const [name, setName] = useState(initial);
   useEffect(() => setName(initial), [initial, visible]);
   return (
@@ -19,7 +19,7 @@ export function NameDialog({
             value={name}
             onChangeText={setName}
             autoFocus
-            placeholder="Es. Viaggio Oman 2026"
+            placeholder={placeholder}
             onSubmitEditing={() => name.trim() && onSubmit(name.trim())}
           />
           <View style={[ui.row, { marginTop: 12 }]}>

@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { getReceipt, saveReceipt } from '../db/repo';
+import { getReceipt, listReceipts, saveReceipt } from '../db/repo';
 import { normalizeCurrency, parseAmount } from '../logic/currency';
 import { currencyDecimals, formatDateIt, formatNumberIt, parseDateInput } from '../logic/format';
+import { projectTags } from '../logic/tags';
 import { CATEGORIES, type Category, type Receipt } from '../logic/types';
 import { photoFile } from '../services/fileIO';
 import { saveUserEdit } from '../services/queue';
 import { useApp, useLoad } from './AppContext';
 import { Button } from './Button';
 import { statusLabel } from './ReceiptRow';
+import { TagEditor } from './TagEditor';
 import { colors, ui } from './theme';
 
 export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void }) {
@@ -16,6 +18,8 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
   const r = useLoad(() => getReceipt(db, id), [id]);
   const [form, setForm] = useState({ date: '', amount: '', currency: '', merchant: '', place: '', subcategory: '' });
   const [category, setCategory] = useState<Category>('Altro');
+  const [tags, setTags] = useState<string[]>([]);
+  const siblings = useLoad(async () => (r ? listReceipts(db, r.projectId) : []), [r?.projectId]) ?? [];
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [loadedId, setLoadedId] = useState<string | null>(null);
@@ -33,6 +37,7 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
       merchant: r.merchant, place: r.place, subcategory: r.subcategory,
     });
     setCategory(r.category);
+    setTags(r.tags);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r?.id, r?.updatedAt, id]);
 
@@ -53,7 +58,7 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
     if (form.amount.trim() && amount === null) return Alert.alert('Importo non valido', 'Esempio: 12,50');
     const currency = normalizeCurrency(form.currency);
     const updated: Receipt = {
-      ...r, date, amount, currency, category,
+      ...r, date, amount, currency, category, tags,
       merchant: form.merchant.trim(), place: form.place.trim(), subcategory: form.subcategory.trim(),
       updatedAt: new Date().toISOString(),
     };
@@ -144,6 +149,15 @@ export function ReceiptForm({ id, onDeleted }: { id: string; onDeleted?(): void 
       </View>
       <Text style={ui.label}>Sottocategoria</Text>
       <TextInput style={ui.input} value={form.subcategory} onChangeText={set('subcategory')} />
+      <Text style={ui.label}>Tag</Text>
+      <TagEditor
+        value={tags}
+        suggestions={projectTags(siblings)}
+        onChange={(t) => {
+          setDirty(true);
+          setTags(t);
+        }}
+      />
       {r.author ? <Text style={[ui.muted, { marginTop: 10 }]}>Aggiunto da {r.author}</Text> : null}
 
       <View style={[ui.row, { marginTop: 16, flexWrap: 'wrap' }]}>

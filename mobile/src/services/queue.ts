@@ -145,12 +145,38 @@ export async function recomputeEur(deps: QueueDeps, r: Receipt): Promise<Receipt
   return run(deps, () => convertStep(deps, { ...r, status: 'waiting_rate', attempts: 0 }));
 }
 
+const IGNORED_FOR_TAG_EDIT = new Set<keyof Receipt>(['tags', 'updatedAt']);
+
+function onlyTagsChanged(a: Receipt, b: Receipt): boolean {
+  if (JSON.stringify(a.tags) === JSON.stringify(b.tags)) return false;
+  return (Object.keys(a) as (keyof Receipt)[]).every((k) => IGNORED_FOR_TAG_EDIT.has(k) || a[k] === b[k]);
+}
+
+/**
+ * Solo i tag sono cambiati: si applicano allo scontrino com'è ora nel database (l'analisi può essere
+ * arrivata nel frattempo) senza fermare la coda. Se era in analisi torna in coda, perché il salvataggio
+ * dell'analisi in corso verrà scartato come modifica concorrente.
+ */
+async function saveTags(deps: QueueDeps, original: Receipt, edited: Receipt): Promise<Receipt> {
+  const current = (await getReceipt(deps.db, original.id)) ?? original;
+  const next: Receipt = {
+    ...current,
+    tags: edited.tags,
+    status: current.status === 'analyzing' ? 'pending' : current.status,
+    updatedAt: edited.updatedAt > current.updatedAt ? edited.updatedAt : new Date(Date.parse(current.updatedAt) + 1).toISOString(),
+  };
+  await saveReceipt(deps.db, next);
+  deps.onChange();
+  return next;
+}
+
 /**
  * Salvataggio di una modifica fatta a mano. I dati dell'utente vincono: se lo scontrino era
  * in coda o in analisi non viene più rianalizzato (resta il pulsante Riprova); se cambiano
  * data, importo o valuta l'EUR viene ricalcolato.
  */
 export async function saveUserEdit(deps: QueueDeps, original: Receipt, edited: Receipt): Promise<Receipt> {
+  if (onlyTagsChanged(original, edited)) return saveTags(deps, original, edited);
   const queued = original.status === 'pending' || original.status === 'analyzing' || original.status === 'error';
   const moneyChanged =
     edited.date !== original.date || edited.amount !== original.amount || edited.currency !== original.currency;

@@ -236,3 +236,28 @@ describe('saveUserEdit', () => {
     expect((await getReceipt(db, 'r1'))?.status).toBe('done');
   });
 });
+
+test('cambiare solo i tag di uno scontrino in coda non ne ferma l\'analisi', async () => {
+  const { db, deps, pending } = await setup();
+  const saved = await saveUserEdit(deps, pending, { ...pending, tags: ['Hotel'], updatedAt: '2026-12-03T11:00:00.000Z' });
+  expect(saved).toMatchObject({ status: 'pending', tags: ['Hotel'] });
+  expect(deps.getRate).not.toHaveBeenCalled();
+  const done = await processOne(deps, (await getReceipt(db, 'r1'))!);
+  expect(done).toMatchObject({ status: 'done', merchant: 'Lulu', tags: ['Hotel'] });
+});
+
+test('solo tag su una copia vecchia: non sovrascrive l\'analisi arrivata nel frattempo', async () => {
+  const { db, deps, pending } = await setup();
+  const analyzed = await processOne(deps, pending);
+  const saved = await saveUserEdit(deps, pending, { ...pending, tags: ['Hotel'], updatedAt: '2026-12-03T11:00:00.000Z' });
+  expect(saved).toMatchObject({ status: 'done', merchant: 'Lulu', amountEur: analyzed.amountEur, tags: ['Hotel'] });
+  expect(await getReceipt(db, 'r1')).toMatchObject({ merchant: 'Lulu', tags: ['Hotel'] });
+});
+
+test('solo tag mentre è in analisi: torna in coda per essere rianalizzato', async () => {
+  const { db, deps, pending } = await setup();
+  const analyzing = { ...pending, status: 'analyzing' as const, updatedAt: '2026-12-03T10:30:00.000Z' };
+  await saveReceipt(db, analyzing);
+  const saved = await saveUserEdit(deps, analyzing, { ...analyzing, tags: ['Hotel'], updatedAt: '2026-12-03T11:00:00.000Z' });
+  expect(saved).toMatchObject({ status: 'pending', tags: ['Hotel'] });
+});

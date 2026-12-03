@@ -1,4 +1,5 @@
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef } from 'react';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from './theme';
 
 export interface MenuAction {
@@ -11,8 +12,24 @@ export interface MenuAction {
 export function ActionMenu({
   visible, title, actions, onClose,
 }: { visible: boolean; title?: string; actions: MenuAction[]; onClose(): void }) {
+  // Su iOS un'altra finestra (dialogo, conferma) si apre solo a menu chiuso del tutto.
+  const pending = useRef<(() => void) | null>(null);
+  const runPending = () => {
+    const fn = pending.current;
+    pending.current = null;
+    fn?.();
+  };
+  const choose = (fn: () => void) => {
+    if (Platform.OS === 'ios') {
+      pending.current = fn;
+      onClose();
+    } else {
+      onClose();
+      fn();
+    }
+  };
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={runPending}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <View style={styles.sheet}>
           {title ? <Text style={styles.title}>{title}</Text> : null}
@@ -21,10 +38,7 @@ export function ActionMenu({
               key={a.text}
               accessibilityRole="button"
               style={({ pressed }) => [styles.item, pressed && { backgroundColor: '#F2F2F7' }]}
-              onPress={() => {
-                onClose();
-                a.onPress();
-              }}
+              onPress={() => choose(a.onPress)}
             >
               <Text style={[styles.itemText, a.destructive && { color: colors.danger }]}>{a.text}</Text>
             </Pressable>
